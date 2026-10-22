@@ -1,4 +1,5 @@
 {
+  "command.toggleTimelineFailures": "AgentTrail：切换仅显示失败调用",
   "command.connectCodex": "AgentTrail：接入 Codex",
   "welcome.codex": "仅记录 Codex 工具活动。接入并信任一次 hooks，即可用于所有本地项目。\n[接入 Codex](command:cursorForgery.connectCodex)",
   "command.endAgentSession": "AgentTrail：结束会话",

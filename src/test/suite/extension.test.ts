@@ -63,6 +63,7 @@ suite("AgentTrail extension", function () {
       "cursorForgery.resetSession",
       "cursorForgery.endAgentSession",
       "cursorForgery.connectCodex",
+      "cursorForgery.toggleTimelineFailures",
       "cursorForgery.openHunk",
       "cursorForgery.openHunkDiff",
       "cursorForgery.acceptHunk",
@@ -668,6 +669,7 @@ suite("AgentTrail extension", function () {
       assert.strictEqual(roots.length, 2);
       assert.ok(roots[0] instanceof CurrentTurnItem);
       assert.strictEqual(roots[0].label, "Pending Review");
+      assert.strictEqual(roots[0].description, "2 files · 2 changes");
       assert.strictEqual(
         roots[0].collapsibleState,
         vscode.TreeItemCollapsibleState.Expanded,
@@ -695,6 +697,8 @@ suite("AgentTrail extension", function () {
       );
       assert.ok(sampleFile instanceof FileChangeItem);
       assert.ok(secondFile instanceof FileChangeItem);
+      assert.strictEqual(sampleFile.label, "sample.txt");
+      assert.strictEqual(sampleFile.description, "+1 −1 · 1 hunk");
       assert.strictEqual(sampleFile.contextValue, "cursorForgery.file");
       assert.strictEqual(
         provider.getChildren(roots[0]).find((item) => item.resourceUri?.toString() === sampleUri.toString())?.id,

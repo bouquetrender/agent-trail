@@ -15,8 +15,14 @@ English for all others.
    **AGENT CHANGES** in Explorer.
 3. Compare changes and **Accept** or **Reject** individual changes, files, or all
    pending changes. **Accept** keeps the code; **Reject** restores the baseline.
-4. **SESSION TIMELINE** shows tool requests/results and tool-reported patch paths,
-   with command metadata when available.
+4. **AGENT CHANGES** shows filenames, added/removed line counts and pending totals.
+   Duplicate names include distinguishing directories; changes show line ranges,
+   using original-file lines for pure deletions.
+5. **SESSION TIMELINE** lists each tool request, result and reported file event
+   separately within its turn, newest first. Events with equal timestamps retain
+   their recorded order. The toolbar filter shows failed calls with both their
+   requests and results. Each turn summarizes files, calls and failures; the status
+   shows waiting for the first event, latest activity or paused recording.
 
 **History** keeps reviewed changes for reference. **Start Session** / **Reset Session**
 begins a fresh review; previous timelines remain available. **End Agent Session**

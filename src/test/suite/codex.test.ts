@@ -138,8 +138,7 @@ suite("Codex Timeline", () => {
       assert.ok(turns[0] instanceof AgentTurnItem && turns[0].externalTurnId === "host-turn");
       const items = timeline.getChildren(turns[0]);
       assert.strictEqual(items.length, 2);
-      const request = items[1];
-      const result = items[0];
+      const [result, request] = items;
       assert.ok(request instanceof AgentEventItem && result instanceof AgentEventItem);
       assert.strictEqual(request.label, `${new Date(request.event.timestamp).toLocaleTimeString()} · npm test`);
       assert.match(String(request.description), /Requested; execution not confirmed/);

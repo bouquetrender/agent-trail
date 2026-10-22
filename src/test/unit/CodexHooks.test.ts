@@ -173,6 +173,7 @@ suite("Codex hook attribution", () => {
     collector.accept(hook("PreToolUse", { session_id: "session-2" }));
     collector.accept(hook("PostToolUse", { tool_response: { exit_code: 1 } }, 120));
     collector.accept(hook("SessionEnd", {}, 130));
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: true, lastEventAt: 130 });
     const sessions = manager.getSessions();
     assert.strictEqual(sessions.length, 2);
     assert.strictEqual(sessions[0].externalSessionId, "session-1");
@@ -193,17 +194,23 @@ suite("Codex hook attribution", () => {
   test("ignores ordinary activity, old results and paused recording without affecting history", () => {
     const manager = new SessionManager(new EventStore(), () => 100);
     const collector = new CodexEventCollector(manager);
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: false, lastEventAt: undefined });
     collector.accept(hook("PreToolUse"));
     assert.deepStrictEqual(manager.getSessions(), []);
     collector.startRecording(100);
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: true, lastEventAt: undefined });
     collector.accept(hook("PreToolUse"));
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: true, lastEventAt: 100 });
     collector.stopRecording();
     const ended = manager.getSessions();
     collector.accept(hook("PreToolUse", { tool_use_id: "paused" }, 110));
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: false, lastEventAt: 100 });
     assert.deepStrictEqual(manager.getSessions(), ended);
     collector.startRecording(200);
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: true, lastEventAt: undefined });
     collector.accept(hook("PostToolUse", { tool_response: { exit_code: 0 } }, 210));
     collector.accept(hook("PreToolUse", { tool_use_id: "old" }, 190));
+    assert.deepStrictEqual(collector.getRecordingStatus(), { recording: true, lastEventAt: undefined });
     assert.deepStrictEqual(manager.getSessions(), ended);
     manager.dispose();
   });

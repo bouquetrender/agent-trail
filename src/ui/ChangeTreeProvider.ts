@@ -1,12 +1,17 @@
 import * as vscode from "vscode";
+import * as path from "path";
 import { localize } from "../localize";
 import type { DiffService } from "../diff/DiffService";
 import type { AgentFileChangeKind, DiffHunk, FileDiff } from "../model";
 
 export class CurrentTurnItem extends vscode.TreeItem {
-  constructor() {
+  constructor(fileCount = 0, hunkCount = 0) {
     super(localize("Pending Review", "待审查"), vscode.TreeItemCollapsibleState.Expanded);
     this.id = "pending";
+    this.description = localize(
+      `${fileCount} file${fileCount === 1 ? "" : "s"} · ${hunkCount} change${hunkCount === 1 ? "" : "s"}`,
+      `${fileCount} 个文件 · ${hunkCount} 处变更`,
+    );
   }
 }
 
@@ -27,9 +32,10 @@ export class FileChangeItem extends vscode.TreeItem {
     readonly fileDiff: FileDiff,
     readonly reviewable = true,
     readonly kind: AgentFileChangeKind = "modified",
+    directory = "",
   ) {
     super(
-      vscode.workspace.asRelativePath(uri),
+      path.basename(uri.fsPath),
       kind === "modified"
         ? vscode.TreeItemCollapsibleState.Collapsed
         : vscode.TreeItemCollapsibleState.None,
@@ -39,8 +45,11 @@ export class FileChangeItem extends vscode.TreeItem {
       : "cursorForgery.historyFile";
     this.id = `${reviewable ? "pending" : "history"}:${kind}:${uri.toString()}`;
     this.resourceUri = uri;
+    this.iconPath = vscode.ThemeIcon.File;
     if (kind === "modified") {
-      this.description = localize(`${fileDiff.hunks.length} hunk${
+      const added = fileDiff.hunks.reduce((sum, hunk) => sum + hunk.newLineCount, 0);
+      const removed = fileDiff.hunks.reduce((sum, hunk) => sum + hunk.oldLineCount, 0);
+      this.description = `+${added} −${removed} · ` + localize(`${fileDiff.hunks.length} hunk${
         fileDiff.hunks.length === 1 ? "" : "s"
       }`, `${fileDiff.hunks.length} 处变更`);
       this.tooltip = uri.fsPath;
@@ -48,6 +57,7 @@ export class FileChangeItem extends vscode.TreeItem {
       this.description = kind === "added" ? localize("Added", "新增") : localize("Deleted", "删除");
       this.tooltip = `${uri.fsPath} (${this.description})`;
     }
+    if (directory) { this.description += ` · ${directory}`; }
     if (!reviewable) {
       this.tooltip = `${this.tooltip}\n${localize("Reference only. Opens the current file; historical line positions may have shifted.", "仅供参考。点击打开当前文件，历史行号可能已经变化。")}`;
     } else {
@@ -78,6 +88,7 @@ export class HunkChangeItem extends vscode.TreeItem {
       : "cursorForgery.historyHunk";
     this.id = `${reviewable ? "pending" : "history"}:${uri.toString()}:${hunk.id}`;
     this.description = summarizeHunk(hunk);
+    this.tooltip = `@@ -${hunk.oldStartLine + 1},${hunk.oldLineCount} +${hunk.newStartLine + 1},${hunk.newLineCount} @@\n${summarizeHunk(hunk)}`;
     this.command = {
       command: "cursorForgery.openHunk",
       title: localize("Open Change", "打开变更"),
@@ -85,7 +96,7 @@ export class HunkChangeItem extends vscode.TreeItem {
     };
     if (!reviewable) {
       this.iconPath = new vscode.ThemeIcon("diff");
-      this.tooltip = localize("Reference only. Opens the current file; historical line positions may have shifted.", "仅供参考。点击打开当前文件，历史行号可能已经变化。");
+      this.tooltip += `\n${localize("Reference only. Opens the current file; historical line positions may have shifted.", "仅供参考。点击打开当前文件，历史行号可能已经变化。")}`;
     }
   }
 
@@ -121,21 +132,23 @@ export class ChangeTreeProvider
   getChildren(element?: ChangeTreeItem): ChangeTreeItem[] {
     if (!element) {
       return this.diffs.hasAgentChanges()
-        ? [new CurrentTurnItem(), new AllAgentChangesItem()]
+        ? [new CurrentTurnItem(this.diffs.getFileCount(), this.diffs.getHunkCount()), new AllAgentChangesItem()]
         : [];
     }
 
     if (element instanceof CurrentTurnItem) {
-      return this.diffs.getAll().map((fileDiff) => {
+      const files = this.diffs.getAll();
+      return files.map((fileDiff) => {
         const uri = vscode.Uri.parse(fileDiff.uri);
-        return new FileChangeItem(uri, fileDiff);
+        return new FileChangeItem(uri, fileDiff, true, "modified", distinguishingDirectory(uri, files));
       });
     }
 
     if (element instanceof AllAgentChangesItem) {
-      return this.diffs.getAllAgentChanges().map((fileChange) => {
+      const files = this.diffs.getAllAgentChanges();
+      return files.map((fileChange) => {
         const uri = vscode.Uri.parse(fileChange.uri);
-        return new FileChangeItem(uri, fileChange, false, fileChange.kind);
+        return new FileChangeItem(uri, fileChange, false, fileChange.kind, distinguishingDirectory(uri, files));
       });
     }
 
@@ -155,9 +168,27 @@ export class ChangeTreeProvider
 }
 
 function formatHunkLabel(hunk: DiffHunk): string {
-  return `@@ -${hunk.oldStartLine + 1},${hunk.oldLineCount} +${
-    hunk.newStartLine + 1
-  },${hunk.newLineCount} @@`;
+  const deleted = hunk.newLineCount === 0;
+  const start = (deleted ? hunk.oldStartLine : hunk.newStartLine) + 1;
+  const count = deleted ? hunk.oldLineCount : hunk.newLineCount;
+  const range = count > 1 ? `L${start}–${start + count - 1}` : `L${start}`;
+  return `${range}${deleted ? localize(" (deleted)", "（原行，已删除）") : ""} · +${hunk.newLineCount} −${hunk.oldLineCount}`;
+}
+
+function distinguishingDirectory(uri: vscode.Uri, files: readonly FileDiff[]): string {
+  const name = path.basename(uri.fsPath);
+  const others = files.filter((file) => file.uri !== uri.toString())
+    .map((file) => vscode.Uri.parse(file.uri))
+    .filter((other) => path.basename(other.fsPath) === name);
+  if (others.length === 0) { return ""; }
+  const directory = path.dirname(vscode.workspace.asRelativePath(uri, true));
+  const parts = directory.split(path.sep);
+  const otherDirectories = others.map((other) => path.dirname(vscode.workspace.asRelativePath(other, true)).split(path.sep));
+  for (let length = 1; length <= parts.length; length++) {
+    const suffix = parts.slice(-length).join(path.sep);
+    if (otherDirectories.every((other) => other.slice(-length).join(path.sep) !== suffix)) { return suffix; }
+  }
+  return directory;
 }
 
 function summarizeHunk(hunk: DiffHunk): string {

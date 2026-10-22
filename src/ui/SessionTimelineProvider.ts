@@ -38,7 +38,7 @@ export class AgentSessionItem extends vscode.TreeItem {
       : vscode.TreeItemCollapsibleState.Collapsed);
     this.id = session.id;
     const status = session.status === "active" ? localize("active", "进行中") : localize("ended", "已结束");
-    this.description = `${status} · ${localize(`${session.events.length} events`, `${session.events.length} 个事件`)}`;
+    this.description = `${status} · ${activitySummary(session.events)}`;
     const agent = session.agent === "unknown" ? localize("unknown", "未知") : session.agent;
     const provider = session.provider === "unknown" ? localize("unknown", "未知") : session.provider;
     this.tooltip = `${agent} / ${provider}\n${new Date(session.startedAt).toISOString()}${session.externalSessionId ? `\nCodex session: ${session.externalSessionId}` : ""}${session.summary ? `\n${session.summary}` : ""}`;
@@ -60,7 +60,7 @@ export class AgentTurnItem extends vscode.TreeItem {
       ? vscode.TreeItemCollapsibleState.Expanded
       : vscode.TreeItemCollapsibleState.Collapsed);
     this.id = JSON.stringify([sessionId, "turn", externalTurnId ?? null]);
-    this.description = localize(`${events.length} events`, `${events.length} 个事件`);
+    this.description = activitySummary(events);
     this.tooltip = [
       title,
       `${new Date(events[0].timestamp).toISOString()} – ${new Date(events[events.length - 1].timestamp).toISOString()}`,
@@ -137,6 +137,43 @@ export class AgentEventItem extends vscode.TreeItem {
   }
 }
 
+type ToolEvent = Extract<AgentEvent, { type: "tool-call" }>;
+
+function callKey(event: AgentEvent): string | undefined {
+  return event.externalCallId
+    ? JSON.stringify([event.sessionId, event.externalTurnId || null, event.source, event.externalCallId])
+    : undefined;
+}
+
+function groupCalls(events: readonly AgentEvent[]): ToolEvent[][] {
+  const calls = new Map<string, ToolEvent[]>();
+  for (const event of events) {
+    if (event.type !== "tool-call") { continue; }
+    const id = callKey(event) ?? JSON.stringify(["tool-call", event.id]);
+    const call = calls.get(id) ?? [];
+    call.push(event);
+    calls.set(id, call);
+  }
+  return [...calls.values()];
+}
+
+function failedCall(call: readonly ToolEvent[]): boolean {
+  const result = [...call].reverse().find((event) => event.payload.phase === "completed");
+  return result?.payload.outcome === "failed";
+}
+
+function activitySummary(events: readonly AgentEvent[]): string {
+  const calls = groupCalls(events);
+  const files = new Set(events.filter((event) =>
+    event.type === "file-created" || event.type === "file-modified" || event.type === "file-deleted",
+  ).map((event) => "uri" in event.payload ? event.payload.uri : ""));
+  const failures = calls.filter(failedCall).length;
+  return localize(
+    `${files.size} file${files.size === 1 ? "" : "s"} · ${calls.length} call${calls.length === 1 ? "" : "s"} · ${failures} failed`,
+    `${files.size} 个文件 · ${calls.length} 次调用 · ${failures} 次失败`,
+  );
+}
+
 type TimelineItem = AgentSessionItem | AgentTurnItem | AgentEventItem;
 
 export class SessionTimelineProvider
@@ -144,6 +181,7 @@ export class SessionTimelineProvider
 {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   private readonly subscription: vscode.Disposable;
+  private failuresOnly = false;
   readonly onDidChangeTreeData = this.changeEmitter.event;
 
   constructor(private readonly sessions: SessionManager) {
@@ -154,9 +192,20 @@ export class SessionTimelineProvider
     return element;
   }
 
+  isShowingFailuresOnly(): boolean {
+    return this.failuresOnly;
+  }
+
+  setFailuresOnly(enabled: boolean): void {
+    this.failuresOnly = enabled;
+    this.changeEmitter.fire();
+  }
+
   getChildren(element?: TimelineItem): TimelineItem[] {
     if (!element) {
-      return [...this.sessions.getSessions()].reverse().sort((a, b) =>
+      return [...this.sessions.getSessions()].filter((session) =>
+        !this.failuresOnly || groupCalls(session.events).some(failedCall),
+      ).reverse().sort((a, b) =>
         (b.events[b.events.length - 1]?.timestamp ?? b.startedAt) -
         (a.events[a.events.length - 1]?.timestamp ?? a.startedAt),
       ).map((session) => new AgentSessionItem(session));
@@ -179,12 +228,17 @@ export class SessionTimelineProvider
       if (unassigned.length > 0) {
         items.push(new AgentTurnItem(element.session.id, undefined, unassigned, 0, turns.size === 0));
       }
-      return items;
+      return this.failuresOnly ? items.filter((item) => this.getChildren(item).length > 0) : items;
     }
     if (element instanceof AgentTurnItem) {
-      return (this.sessions.getSession(element.sessionId)?.events ?? [])
-        .filter((event) => (event.externalTurnId || undefined) === element.externalTurnId)
-        .reverse().map((event) => new AgentEventItem(event));
+      const events = (this.sessions.getSession(element.sessionId)?.events ?? [])
+        .filter((event) => (event.externalTurnId || undefined) === element.externalTurnId);
+      const failedEventIds = this.failuresOnly
+        ? new Set(groupCalls(events).filter(failedCall).flat().map((event) => event.id))
+        : undefined;
+      return events.filter((event) => !failedEventIds || failedEventIds.has(event.id))
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .map((event) => new AgentEventItem(event));
     }
     return [];
   }

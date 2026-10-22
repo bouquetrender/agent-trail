@@ -38,11 +38,12 @@ export function activate(context: vscode.ExtensionContext): void {
     treeDataProvider: timelineProvider,
     showCollapseAll: true,
   });
-  timelineView.message = localize(
-    "Codex hooks only. Connect and trust once for all local projects. History is cleared on reload.",
-    "仅记录 Codex hooks 上报的活动。接入并信任一次即可用于所有本地项目。重载窗口后历史清空。",
-  );
-  const reportCodexError = (error: unknown): void => {
+  let codexConnectionError = false;
+  const readerErrors = new Set<string>();
+  const reportCodexError = (error: unknown, root?: string): void => {
+    if (root) { readerErrors.add(root); }
+    else { codexConnectionError = true; }
+    updateTimelineUi();
     const message = error instanceof Error ? error.message : String(error);
     void vscode.window.showErrorMessage(localize(`AgentTrail Codex connection: ${message}`, `AgentTrail Codex 接入：${message}`));
   };
@@ -52,6 +53,33 @@ export function activate(context: vscode.ExtensionContext): void {
     ? context.globalStorageUri.fsPath : undefined;
   let disposed = false;
   let pendingReaders: Promise<void> = Promise.resolve();
+  const updateTimelineUi = (): void => {
+    if (disposed) { return; }
+    const { recording, lastEventAt } = session.codexEvents.getRecordingStatus();
+    const failuresOnly = timelineProvider.isShowingFailuresOnly();
+    timelineView.description = failuresOnly ? localize("Failed calls only", "仅失败调用") : undefined;
+    if (!vscode.workspace.workspaceFolders?.length) {
+      timelineView.message = localize("Open a workspace folder to record Codex activity.", "打开工作区文件夹以记录 Codex 活动。");
+    } else if (!vscode.workspace.isTrusted) {
+      timelineView.message = localize("Trust this workspace to record Codex activity.", "信任当前工作区后可记录 Codex 活动。");
+    } else if (!storagePath || !vscode.workspace.workspaceFolders.some((folder) => folder.uri.scheme === "file")) {
+      timelineView.message = localize("Codex hooks require a local desktop workspace.", "Codex hooks 需要本地桌面工作区。");
+    } else if (codexConnectionError || readerErrors.size > 0) {
+      timelineView.message = localize("Codex connection error. Use Connect Codex to retry.", "Codex 接入异常，可通过“接入 Codex”重试。");
+    } else if (session.getState() === "capturing") {
+      timelineView.message = localize("Capturing the review baseline…", "正在捕获审查基线…");
+    } else if (!recording) {
+      timelineView.message = localize("Recording paused. Start a session to resume.", "已暂停记录，开始会话可恢复。");
+    } else if (lastEventAt === undefined) {
+      timelineView.message = localize("Waiting for the first event. Connect Codex and trust its hooks to begin.", "等待首条事件。请接入 Codex 并信任 hooks。");
+    } else {
+      const time = new Date(lastEventAt).toLocaleTimeString();
+      timelineView.message = localize(`Latest Codex event: ${time}`, `最近 Codex 事件：${time}`);
+    }
+    if (failuresOnly && timelineProvider.getChildren().length === 0) {
+      timelineView.message += localize(" No failed calls.", " 暂无失败调用。");
+    }
+  };
   const startCodexReaders = async (): Promise<void> => {
     if (!vscode.workspace.isTrusted || !storagePath) { return; }
     pendingReaders = pendingReaders.catch(() => {}).then(async () => {
@@ -63,12 +91,17 @@ export function activate(context: vscode.ExtensionContext): void {
         if (!roots.has(root)) {
           reader.dispose();
           readers.delete(root);
+          readerErrors.delete(root);
         }
       }
       for (const root of roots) {
         if (disposed || readers.has(root)) { continue; }
         const reader = new CodexEventReader(storagePath, root,
-          (event) => session.codexEvents.accept(event), reportCodexError);
+          (event) => {
+            session.codexEvents.accept(event);
+            readerErrors.delete(root);
+            updateTimelineUi();
+          }, (error) => reportCodexError(error, root));
         readers.set(root, reader);
         try {
           await reader.start();
@@ -80,6 +113,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     });
     await pendingReaders;
+    updateTimelineUi();
   };
   const connectCodex = async (): Promise<void> => {
     if (!vscode.workspace.isTrusted) {
@@ -95,6 +129,8 @@ export function activate(context: vscode.ExtensionContext): void {
       const config = await installCodexHooks(storagePath,
         vscode.Uri.joinPath(context.extensionUri, "out", "codex", "hook.js").fsPath, process.execPath);
       await startCodexReaders();
+      codexConnectionError = false;
+      updateTimelineUi();
       await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(config));
       void vscode.window.showInformationMessage(localize(
         "Shared user-level Codex hooks configured. Review and trust them in Codex (CLI: /hooks), then start a new turn. New local projects connect automatically. Reconnect after an AgentTrail update to refresh the script.",
@@ -107,6 +143,7 @@ export function activate(context: vscode.ExtensionContext): void {
       "setContext", "cursorForgery.agentSessionActive",
       session.agentSessions.getCurrentSession() !== undefined,
     );
+    updateTimelineUi();
   };
   const agentSessionSubscription = session.agentSessions.onDidChange(updateAgentSessionUi);
   updateAgentSessionUi();
@@ -153,6 +190,7 @@ export function activate(context: vscode.ExtensionContext): void {
     treeView.message = state === "ready" && !hasPending && diffs.hasAgentChanges()
       ? localize("No pending changes. Session history is available below.", "暂无待审查变更，可在下方查看本次会话的历史记录。")
       : undefined;
+    updateTimelineUi();
   };
   const stateSubscription = session.onDidChangeState(updateReviewUi);
   const pendingSubscription = diffs.onDidChange(updateReviewUi);
@@ -212,11 +250,18 @@ export function activate(context: vscode.ExtensionContext): void {
     { dispose: () => { disposed = true; readers.forEach((reader) => reader.dispose()); readers.clear(); } },
     vscode.workspace.onDidGrantWorkspaceTrust(() => { void startCodexReaders().catch(reportCodexError); }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      updateTimelineUi();
       void startCodexReaders().then(async () => {
         if (!disposed && vscode.workspace.workspaceFolders?.length) { await startSession(false, true); }
       }).catch(reportCodexError);
     }),
     vscode.commands.registerCommand("cursorForgery.connectCodex", connectCodex),
+    vscode.commands.registerCommand("cursorForgery.toggleTimelineFailures", async () => {
+      const enabled = !timelineProvider.isShowingFailuresOnly();
+      timelineProvider.setFailuresOnly(enabled);
+      await vscode.commands.executeCommand("setContext", "cursorForgery.timelineFailuresOnly", enabled);
+      updateTimelineUi();
+    }),
     session,
     baselineProvider,
     codeLensProvider,
@@ -243,9 +288,10 @@ export function activate(context: vscode.ExtensionContext): void {
       { scheme: "file" },
       selectionHoverProvider,
     ),
-    vscode.commands.registerCommand("cursorForgery.endAgentSession", () =>
-      session.endAgentSession(),
-    ),
+    vscode.commands.registerCommand("cursorForgery.endAgentSession", async () => {
+      await session.endAgentSession();
+      updateTimelineUi();
+    }),
     vscode.commands.registerCommand("cursorForgery.startSession", () => startSession()),
     vscode.commands.registerCommand("cursorForgery.resetSession", () =>
       startSession(true),

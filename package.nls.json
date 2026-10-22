@@ -1,4 +1,5 @@
 {
+  "command.toggleTimelineFailures": "AgentTrail: Toggle Failed Calls Only",
   "command.connectCodex": "AgentTrail: Connect Codex",
   "welcome.codex": "Record only Codex tool activity. Connect and trust the hooks once for all local projects.\n[Connect Codex](command:cursorForgery.connectCodex)",
   "command.endAgentSession": "AgentTrail: End Agent Session",

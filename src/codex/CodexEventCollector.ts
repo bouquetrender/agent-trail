@@ -4,6 +4,7 @@ import type { CodexHookEvent, CodexPatch } from "./hook";
 
 export class CodexEventCollector {
   private recordingSince: number | undefined;
+  private lastEventAt: number | undefined;
   private readonly sessions = new Map<string, string>();
   private readonly requests = new Map<string, CodexHookEvent>();
   private readonly seen = new Set<string>();
@@ -17,6 +18,7 @@ export class CodexEventCollector {
   startRecording(timestamp = Date.now()): void {
     this.stopRecording();
     this.recordingSince = timestamp;
+    this.lastEventAt = undefined;
     this.sessions.clear();
     this.requests.clear();
     this.seen.clear();
@@ -28,6 +30,10 @@ export class CodexEventCollector {
     this.requests.clear();
   }
 
+  getRecordingStatus(): { recording: boolean; lastEventAt: number | undefined } {
+    return { recording: this.recordingSince !== undefined, lastEventAt: this.lastEventAt };
+  }
+
   accept(event: CodexHookEvent): void {
     if (this.recordingSince === undefined || event.timestamp < this.recordingSince || this.seen.has(event.id)) {
       return;
@@ -35,7 +41,10 @@ export class CodexEventCollector {
     this.seen.add(event.id);
     let sessionId = this.sessions.get(event.sessionId);
     if (event.phase === "session-end") {
-      if (sessionId) { this.manager.endSession("", sessionId); }
+      if (sessionId) {
+        this.lastEventAt = Math.max(this.lastEventAt ?? event.timestamp, event.timestamp);
+        this.manager.endSession("", sessionId);
+      }
       this.sessions.delete(event.sessionId);
       for (const [key, request] of this.requests) {
         if (request.sessionId === event.sessionId) { this.requests.delete(key); }
@@ -60,6 +69,7 @@ export class CodexEventCollector {
     if (this.manager.getSession(sessionId)?.status !== "active") {
       return;
     }
+    this.lastEventAt = Math.max(this.lastEventAt ?? event.timestamp, event.timestamp);
     if (event.phase === "requested") { this.requests.set(key, event); }
     const metadata = {
       source: "codex-hook",

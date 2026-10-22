@@ -26,6 +26,12 @@
   "contributes": {
     "commands": [
       {
+        "command": "cursorForgery.toggleTimelineFailures",
+        "title": "%command.toggleTimelineFailures%",
+        "icon": "$(filter)",
+        "toggled": "cursorForgery.timelineFailuresOnly"
+      },
+      {
         "command": "cursorForgery.connectCodex",
         "title": "%command.connectCodex%",
         "icon": "$(plug)",
@@ -171,6 +177,11 @@
         }
       ],
       "view/title": [
+        {
+          "command": "cursorForgery.toggleTimelineFailures",
+          "when": "view == cursorForgery.timeline",
+          "group": "navigation@2"
+        },
         {
           "command": "cursorForgery.connectCodex",
           "when": "view == cursorForgery.timeline",

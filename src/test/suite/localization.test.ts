@@ -35,7 +35,7 @@ suite("Review localization", () => {
       const uri = vscode.Uri.file("/workspace/source.ts");
       const hunks = computeHunks(uri.toString(), "before\n", "after\n");
       const file = new FileChangeItem(uri, { uri: uri.toString(), hunks });
-      assert.strictEqual(file.description, chinese ? "1 处变更" : "1 hunk");
+      assert.strictEqual(file.description, chinese ? "+1 −1 · 1 处变更" : "+1 −1 · 1 hunk");
       assert.strictEqual(file.command?.command, "cursorForgery.openHunk");
       const hunk = new HunkChangeItem(uri, hunks[0]);
       assert.strictEqual(hunk.command?.title, chinese ? "打开变更" : "Open Change");
@@ -78,18 +78,18 @@ suite("Review localization", () => {
         assert.ok(String(fileItem.tooltip).includes(chinese ? "来源: 文件系统" : "Source: filesystem"));
         const turn = new AgentTurnItem(event.sessionId, "turn-1", [event], 1, true);
         assert.strictEqual(turn.label, `${new Date(event.timestamp).toLocaleTimeString()} · ${chinese ? "第 1 轮" : "Turn 1"}`);
-        assert.strictEqual(turn.description, chinese ? "1 个事件" : "1 events");
+        assert.strictEqual(turn.description, chinese ? "0 个文件 · 0 次调用 · 0 次失败" : "0 files · 0 calls · 0 failed");
         const unassigned = new AgentTurnItem(event.sessionId, undefined, [event], 0, false);
         assert.strictEqual(unassigned.label, `${new Date(event.timestamp).toLocaleTimeString()} · ${chinese ? "未分轮记录" : "Unassigned events"}`);
         const active = sessions.getCurrentSession();
         assert.ok(active);
         const activeItem = new AgentSessionItem(active);
         assert.strictEqual(activeItem.label, "My custom session");
-        assert.strictEqual(activeItem.description, chinese ? "进行中 · 3 个事件" : "active · 3 events");
+        assert.strictEqual(activeItem.description, chinese ? "进行中 · 1 个文件 · 0 次调用 · 0 次失败" : "active · 1 file · 0 calls · 0 failed");
         assert.ok(String(activeItem.tooltip).startsWith(chinese ? "未知 / 未知" : "unknown / unknown"));
         const ended = sessions.endSession();
         assert.ok(ended);
-        assert.strictEqual(new AgentSessionItem(ended).description, chinese ? "已结束 · 4 个事件" : "ended · 4 events");
+        assert.strictEqual(new AgentSessionItem(ended).description, chinese ? "已结束 · 1 个文件 · 0 次调用 · 0 次失败" : "ended · 1 file · 0 calls · 0 failed");
       } finally {
         sessions.dispose();
       }
