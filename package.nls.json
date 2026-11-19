@@ -1,5 +1,5 @@
 {
-  "extension.description": "观察 Agent 行为，审查每一步变更。 / Observe coding-agent activity and review every change.",
+  "extension.description": "观察 Agent 行为，审查变更",
   "command.toggleTimelineFailures": "AgentTrail：切换仅显示失败调用",
   "command.toggleTimelineFailures.en": "AgentTrail: Toggle Failed Calls Only",
   "command.connectCodex": "AgentTrail：接入 Codex",

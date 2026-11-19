@@ -7,8 +7,8 @@ AgentTrail shows which tools Codex ran and which files changed in your local pro
 ## Features
 
 - **Review code changes.** Open **Agent Changes** in Explorer and click a filename to jump to its source. Click **Compare** next to the file to open its baseline diff. For verified `apply_patch` edits to existing text files, accept or reject one hunk, a file, or all pending hunks. Accept keeps the edit. Reject restores the affected content.
-- **Inspect other file changes.** Files created, modified, or deleted while a script or formatter runs are also listed. Click **✓ Pass** next to a file or **✓ Pass all** on the Pending Review row to keep the changes immediately. Concurrent writes from other programs can appear here too.
-- **Review a Codex turn.** **Session Timeline** groups tool calls, outcomes, and file changes by turn. In **Agent Changes → Pending Review**, click **Review this turn**. Review, skip and exit controls appear below that row.
+- **Inspect other file changes.** Files created, modified, or deleted while a script or formatter runs are also listed. Click **Pass** next to a file or **Pass all** on the Pending Review row to keep the changes immediately. Concurrent writes from other programs can appear here too.
+- **Review a Codex turn.** **Session Timeline** groups tool calls, outcomes, and file changes by turn. Click **Review this turn** in **Agent Changes → Pending Review** to review outstanding changes from all turns together. Edits to the same hunk are reviewed once as a combined diff. Changes arriving during review join the queue, and skipped items stay pending for the next review.
 
 ## Installation and setup
 

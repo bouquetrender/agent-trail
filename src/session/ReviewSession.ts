@@ -166,12 +166,20 @@ export class ReviewSession implements vscode.Disposable {
   }
 
   async recompute(uri: vscode.Uri): Promise<void> {
-    const content = this.confirmedContents.get(uri.toString());
+    const key = uri.toString();
+    const content = this.confirmedContents.get(key);
     if (this.active && this.baselineStore.has(uri) && content !== undefined) {
       const generation = this.generation;
       const result = await this.diffs.recompute(uri, content);
-      if (result && generation === this.generation && content === this.confirmedContents.get(uri.toString())) {
-        this.agentSessions.setFileReview(this.turnAttribution.fileEvents(uri.toString()), result);
+      if (result && generation === this.generation && content === this.confirmedContents.get(key)) {
+        const events = this.turnAttribution.fileEvents(key);
+        this.agentSessions.setFileReview(events, result);
+        const observation = this.diffs.getPendingObservation(key);
+        if (observation && (result === "pending" || result === "no-change") &&
+            (events.has(observation.id) || this.agentSessions.getFileReview(observation) === "superseded")) {
+          // A later verified patch can cover an earlier file-level fallback.
+          this.diffs.removeObservation(observation);
+        }
       }
     } else {
       this.diffs.removePending(uri);

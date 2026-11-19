@@ -67,9 +67,16 @@ export class DiffService implements vscode.Disposable {
     const event = this.observations.get(uri);
     if (!event || event.id !== eventId) { return false; }
     this.reviewedFiles.set(uri, event);
-    this.observations.delete(uri);
-    this.changeEmitter.fire();
+    this.removeObservation(event);
     return true;
+  }
+
+  removeObservation(event: AgentFileEvent): void {
+    const uri = event.payload.uri;
+    if (this.observations.get(uri)?.id === event.id) {
+      this.observations.delete(uri);
+      this.changeEmitter.fire();
+    }
   }
 
   getListedFileCount(): number {

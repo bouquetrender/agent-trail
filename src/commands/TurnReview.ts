@@ -8,13 +8,11 @@ export type TurnAction = "accept" | "reject" | "mark" | "skip" | "stop";
 import type { HunkCommands } from "./HunkCommands";
 
 interface Review {
-  key: string;
-  number: number;
+  turn?: { key: string; number: number };
   skipped: DiffHunk[];
   current?: DiffHunk;
   file?: AgentFileEvent;
   skippedFiles: Set<string>;
-  remaining: number;
 }
 
 export class TurnReview implements vscode.Disposable {
@@ -22,54 +20,41 @@ export class TurnReview implements vscode.Disposable {
   readonly onDidChange = this.change.event;
   private review?: Review;
   private busy = false;
+  private readonly diffSubscription: vscode.Disposable;
 
-  constructor(private readonly session: ReviewSession, private readonly commands: HunkCommands) {}
-
-  async startPending(): Promise<void> {
-    if (this.busy) { return; }
-    await this.session.flushCodexChanges();
-    const keys = new Set(this.session.diffs.getObservations().map((file) => JSON.stringify([file.sessionId, file.externalTurnId])));
-    for (const file of this.session.diffs.getAll()) {
-      for (const hunk of file.hunks) {
-        const owners = this.session.turnAttribution.get(hunk);
-        if (owners?.size === 1) { for (const owner of owners) { if (owner) { keys.add(owner); } } }
+  constructor(private readonly session: ReviewSession, private readonly commands: HunkCommands) {
+    this.diffSubscription = session.diffs.onDidChange(() => {
+      const review = this.review;
+      if (!review || review.turn || this.busy) { return; }
+      if (review.current) {
+        const current = review.current;
+        const hunks = session.diffs.get(vscode.Uri.parse(current.uri))?.hunks;
+        const latest = hunks?.find((hunk) => hunk.baselineStartOffset === current.baselineStartOffset);
+        if (latest) { review.current = latest; }
+      } else if (review.file) {
+        const latest = session.diffs.getPendingObservation(review.file.payload.uri);
+        if (latest) { review.file = latest; }
       }
-    }
-    const turns = this.session.agentSessions.getSessions().flatMap((session) => {
-      const times = new Map<string, number>();
-      for (const event of session.events) {
-        if (event.externalTurnId && !times.has(event.externalTurnId)) { times.set(event.externalTurnId, event.timestamp); }
-      }
-      return [...times].map(([externalTurnId, time], index) => ({
-        sessionId: session.id, externalTurnId, turnNumber: index + 1, time,
-        label: localize(`Turn ${index + 1}`, `第 ${index + 1} 轮`),
-        description: `${session.title} · ${new Date(time).toLocaleTimeString()}`,
-      })).filter((turn) => keys.has(JSON.stringify([session.id, turn.externalTurnId])));
-    }).sort((a, b) => b.time - a.time);
-    if (!turns.length) {
-      void vscode.window.showInformationMessage(localize("Review these files individually. They have no single pending turn.", "这些待审项没有可单独审查的轮次，可点击文件旁的「对比」逐项查看。"));
-      return;
-    }
-    const turn = turns.length === 1 ? turns[0] : await vscode.window.showQuickPick(turns, {
-      title: localize("Select a turn to review", "选择要审查的轮次"),
     });
-    if (turn) { await this.start(turn); }
   }
 
   async start(item?: Turn): Promise<void> {
-    if (!item?.externalTurnId || this.busy) { return; }
+    if (this.busy) { return; }
     this.stop();
     const review: Review = {
-      key: JSON.stringify([item.sessionId, item.externalTurnId]), number: item.turnNumber, skipped: [], skippedFiles: new Set(), remaining: 0,
+      turn: item?.externalTurnId ? { key: JSON.stringify([item.sessionId, item.externalTurnId]), number: item.turnNumber } : undefined,
+      skipped: [], skippedFiles: new Set(),
     };
     this.review = review;
     this.busy = true;
     try {
-      await this.session.flushCodexChanges();
-      const events = this.session.agentSessions.getSession(item.sessionId)?.events ?? [];
-      const files = new Set(events.flatMap((event) => event.externalTurnId === item.externalTurnId &&
-        event.type === "file-modified" ? [event.payload.uri] : []));
-      await Promise.all([...files].map((file) => this.session.recompute(vscode.Uri.parse(file))));
+      if (item?.externalTurnId) {
+        await this.session.flushCodexChanges();
+        const events = this.session.agentSessions.getSession(item.sessionId)?.events ?? [];
+        const files = new Set(events.flatMap((event) => event.externalTurnId === item.externalTurnId &&
+          event.type === "file-modified" ? [event.payload.uri] : []));
+        await Promise.all([...files].map((file) => this.session.recompute(vscode.Uri.parse(file))));
+      }
       await this.next(review, true);
     } finally {
       this.busy = false;
@@ -121,7 +106,12 @@ export class TurnReview implements vscode.Disposable {
     if (!review || (!review.file && !review.current)) { return undefined; }
     const uri = review.file?.payload.uri ?? review.current!.uri;
     const id = review.file?.id ?? review.current!.id;
-    return { key: JSON.stringify([review.key, id]), uri, file: !!review.file, title: this.title(review) };
+    const { pending, files } = this.pendingItems(review);
+    const remaining = pending.length + files.length;
+    const title = review.turn
+      ? localize(`Review turn ${review.turn.number} · ${remaining} remaining`, `审查第 ${review.turn.number} 轮 · 剩余 ${remaining} 处`)
+      : localize(`Review pending changes · ${remaining} remaining`, `审查本轮 · 剩余 ${remaining} 处`);
+    return { key: JSON.stringify([review.turn?.key, id]), uri, file: !!review.file, title };
   }
 
   async actions(): Promise<void> {
@@ -162,49 +152,60 @@ export class TurnReview implements vscode.Disposable {
   }
 
   private belongsTo(hunk: DiffHunk, review: Review): boolean {
+    if (!review.turn) { return true; }
     const turns = this.session.turnAttribution.get(hunk);
-    return turns?.size === 1 && turns.has(review.key);
+    return turns?.size === 1 && turns.has(review.turn.key);
   }
 
-  private async next(review: Review, starting = false): Promise<void> {
-    if (this.review !== review) { return; }
+  private pendingItems(review: Review) {
     const hunks = this.session.diffs.getAll().flatMap((file) => file.hunks);
     const pending = hunks.filter((hunk) => this.belongsTo(hunk, review) && !review.skipped.some((skip) =>
       skip.uri === hunk.uri && skip.currentStartOffset === hunk.currentStartOffset &&
       skip.currentText === hunk.currentText && skip.baselineText === hunk.baselineText));
-    const mixed = hunks.filter((hunk) => {
-      const turns = this.session.turnAttribution.get(hunk);
-      return turns && turns.size > 1 && turns.has(review.key);
-    }).length;
-    const shared = mixed ? localize(` ${mixed} cross-turn change(s) remain in Agent Changes.`, ` 有 ${mixed} 处跨轮合并的变更，请在“Agent 变更”中审查。`) : "";
-    const files = this.session.diffs.getObservations().filter((file) =>
-      JSON.stringify([file.sessionId, file.externalTurnId]) === review.key && !review.skippedFiles.has(file.id))
+    const files = this.session.diffs.getObservations().filter((file) => !review.skippedFiles.has(file.id) &&
+      (!review.turn || JSON.stringify([file.sessionId, file.externalTurnId]) === review.turn.key))
       .sort((a, b) => a.payload.uri.localeCompare(b.payload.uri));
+    return { pending, files };
+  }
+
+  private async next(review: Review, starting = false): Promise<void> {
+    await this.session.flushCodexChanges();
+    if (this.review !== review) { return; }
+    const { pending, files } = this.pendingItems(review);
     if (!pending.length && files.length) {
       review.current = undefined;
       review.file = files[0];
-      review.remaining = files.length;
       this.refresh();
       await vscode.commands.executeCommand("cursorForgery.openObservedFile", review.file.payload.uri, review.file.id);
       return;
     }
     if (!pending.length) {
       this.stop();
-      const message = starting ? localize("No pending changes to review for this turn.", "本轮没有可单独审查的待处理变更。")
-        : localize(`Turn review finished. Skipped: ${review.skipped.length + review.skippedFiles.size}.`, `本轮导航结束，已跳过 ${review.skipped.length + review.skippedFiles.size} 处。`);
-      void vscode.window.showInformationMessage(message + shared);
+      const skipped = review.skipped.length + review.skippedFiles.size;
+      const message = starting ? localize("No pending changes to review.", "没有待审查的变更。")
+        : localize(`Review finished. Skipped: ${skipped}.`, `本轮审查结束，已跳过 ${skipped} 处。`);
+      void vscode.window.showInformationMessage(message + this.sharedChangesMessage(review));
       return;
     }
-    if (starting && mixed) { void vscode.window.showInformationMessage(shared.trim()); }
+    if (starting && review.turn) {
+      const message = this.sharedChangesMessage(review);
+      if (message) { void vscode.window.showInformationMessage(message.trim()); }
+    }
     review.file = undefined;
     review.current = pending[0];
-    review.remaining = pending.length + files.length;
     this.refresh();
     await this.commands.openHunk(review.current.uri, review.current.id);
   }
 
-  private title(review: Review): string {
-    return localize(`Review turn ${review.number} · ${review.remaining} remaining`, `审查第 ${review.number} 轮 · 剩余 ${review.remaining} 处`);
+  private sharedChangesMessage(review: Review): string {
+    const turn = review.turn;
+    if (!turn) { return ""; }
+    const mixed = this.session.diffs.getAll().flatMap((file) => file.hunks).filter((hunk) => {
+      const owners = this.session.turnAttribution.get(hunk);
+      return owners && owners.size > 1 && owners.has(turn.key);
+    }).length;
+    return mixed ? localize(` Use Review this turn in Agent Changes for the ${mixed} cross-turn change(s).`,
+      ` 有 ${mixed} 处跨轮合并的变更，可在“Agent 变更”中点击“审查本轮”一起处理。`) : "";
   }
 
   refresh(): void { this.change.fire(); }
@@ -214,5 +215,8 @@ export class TurnReview implements vscode.Disposable {
     this.change.fire();
   }
 
-  dispose(): void { this.change.dispose(); }
+  dispose(): void {
+    this.diffSubscription.dispose();
+    this.change.dispose();
+  }
 }

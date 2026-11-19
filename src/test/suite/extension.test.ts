@@ -1220,6 +1220,61 @@ suite("AgentTrail extension", function () {
     assert.strictEqual((await getCodeLenses(sampleUri)).length, 0);
   });
 
+  test("reviews unfinished turns together and picks up changes that arrive during review", async function () {
+    this.timeout(15_000);
+    await codexWrite(sampleUri, MODIFIED, undefined, "first");
+    await codexWrite(sampleUri, "alpha\nBETA AGAIN\ngamma\n", undefined, "second");
+    await codexWrite(secondUri, SECOND_MODIFIED, undefined, "second");
+    await waitForWatcher();
+
+    const picker = vscode.window.showQuickPick;
+    let action = "reject";
+    const prompts: string[] = [];
+    const rewritten = "alpha\nLATEST BETA\ngamma\n";
+    vscode.window.showQuickPick = (async (items: { action?: string }[], options: vscode.QuickPickOptions) => {
+      const choice = items.find((item) => item.action === action);
+      assert.ok(choice, "Review this turn must go directly to review actions");
+      prompts.push(`${options.placeHolder} · ${options.title}`);
+      if (prompts.length === 1) {
+        await codexWrite(sampleUri, rewritten, undefined, "third");
+        await waitForWatcher();
+      }
+      return choice;
+    }) as unknown as typeof picker;
+    try {
+      await vscode.commands.executeCommand("cursorForgery.reviewTurn");
+      assert.deepStrictEqual(prompts, []);
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.match(prompts[0], /sample\.txt · .*2 remaining$/);
+      assert.strictEqual((await vscode.workspace.openTextDocument(sampleUri)).getText(), rewritten,
+        "a decision made for the previous version must not reject the replacement");
+      await codexWrite(createdUri, "new file\n", undefined, "third");
+      await waitForWatcher();
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.match(prompts[1], /sample\.txt · .*3 remaining$/);
+      assert.strictEqual((await vscode.workspace.openTextDocument(sampleUri)).getText(), ORIGINAL);
+
+      action = "accept";
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.match(prompts[2], /second\.txt · .*2 remaining$/);
+      assert.strictEqual((await vscode.workspace.openTextDocument(secondUri)).getText(), SECOND_MODIFIED);
+
+      action = "skip";
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.match(prompts[3], /created\.txt · .*1 remaining$/);
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.strictEqual(prompts.length, 4);
+      await vscode.commands.executeCommand("cursorForgery.reviewTurn.en");
+      action = "mark";
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.match(prompts[4], /created\.txt · .*1 remaining$/);
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.strictEqual(prompts.length, 5);
+    } finally {
+      vscode.window.showQuickPick = picker;
+    }
+  });
+
   test("reviews only the selected turn, advances across files and leaves skipped changes pending", async function () {
     this.timeout(15_000);
     let session: ReviewSession | undefined;
@@ -1246,16 +1301,12 @@ suite("AgentTrail extension", function () {
     const titles: string[] = [];
     vscode.window.showQuickPick = (async (items: { action?: string; value?: string }[], options: vscode.QuickPickOptions) => {
       if (items.some((item) => item.value === "zh-CN")) { return items.find((item) => item.value === "zh-CN"); }
-      if (options.title === "Select a turn to review") {
-        assert.strictEqual(items.length, 2);
-        return items.find((item) => (item as { externalTurnId?: string }).externalTurnId === "first");
-      }
       titles.push(options.title!);
       targets.push(options.placeHolder!);
       return items.find((item) => item.action === action);
     }) as unknown as typeof picker;
     try {
-      await vscode.commands.executeCommand("cursorForgery.reviewTurn.en");
+      await vscode.commands.executeCommand("cursorForgery.reviewTurn.en", turn);
       const first = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
       assert.ok(first instanceof vscode.TabInputText && first.uri.toString() === sampleUri.toString());
       await vscode.commands.executeCommand("cursorForgery.turnReviewActions");

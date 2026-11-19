@@ -101,6 +101,7 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
         this.command("connect", t("Connect Codex", "接入 Codex"), "cursorForgery.connectCodex", []);
     }
     let html = "";
+    const current = this.turns.current;
     for (const root of roots) {
       if (!(root instanceof CurrentTurnItem || root instanceof AllAgentChangesItem)) { continue; }
       const pending = root instanceof CurrentTurnItem;
@@ -108,22 +109,22 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
       const label = String(root.label);
       const title = this.toggle(root.id!, label, "name", label);
       let action = "";
-      if (pending && count && !this.turns.current) {
-        action = this.button("start-turn", t("Review this turn", "审查本轮"), () => this.turns.startPending(), "action primary");
+      if (pending && count && !current) {
+        action = this.button("start-turn", t("Review this turn", "审查本轮"), () => this.turns.start(), "action primary");
       }
       if (pending && count) {
-        action += this.command("pass-all", t("✓ Pass all", "✓ 全部通过"), "cursorForgery.acceptAll", [], "action",
+        action += this.command("pass-all", t("Pass all", "全部通过"), "cursorForgery.acceptAll", [], "action",
           t("Keep all currently pending changes", "保留当前列表中的全部修改并完成审查"));
       }
       html += `<section><div class="heading"><div class="row section">${title}${pending ? `<span class="meta">${t(`${count} files`, `${count} 个文件`)}</span>` : ""}${action}</div>`;
       if (pending) {
-        html += this.reviewBar();
+        html += this.reviewBar(current);
         if (!count) { html += `<div class="empty muted">${t("No pending changes.", "暂无待审查变更。")}</div>`; }
       }
       html += "</div>";
       if (this.expanded.has(root.id!)) {
         for (const item of this.tree.getChildren(root)) {
-          if (item instanceof FileChangeItem || item instanceof ObservedFileItem) { html += this.fileRow(item, pending); }
+          if (item instanceof FileChangeItem || item instanceof ObservedFileItem) { html += this.fileRow(item, pending, current?.uri); }
         }
       }
       html += "</section>";
@@ -131,8 +132,7 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
     return html;
   }
 
-  private reviewBar(): string {
-    const current = this.turns.current;
+  private reviewBar(current: TurnReview["current"]): string {
     if (!current) { return ""; }
     const action = (kind: TurnAction, label: string, primary = false) => this.button(kind + ":" + current.key, label,
       () => this.turns.act(kind, current.key), primary ? "action primary" : "action");
@@ -143,7 +143,7 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
       <div class="actions">${decision}${action("skip", t("Skip", "跳过"))}${action("stop", t("Exit", "退出"))}</div></div>`;
   }
 
-  private fileRow(item: FileChangeItem | ObservedFileItem, pending: boolean): string {
+  private fileRow(item: FileChangeItem | ObservedFileItem, pending: boolean, currentUri?: string): string {
     const observed = item instanceof ObservedFileItem;
     const key = observed ? item.id + ":" + item.event.id : item.id!;
     const label = String(item.label);
@@ -155,16 +155,16 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
     if (observed) {
       actions += this.command("compare:" + key, t("Compare", "对比"), "cursorForgery.inspectObservedFile", [item.uri.toString(), item.event.id]);
       if (pending) {
-        actions += this.command("pass:" + key, t("✓ Pass", "✓ 通过"), "cursorForgery.acceptFile", [item.uri, item.event.id], "action",
+        actions += this.command("pass:" + key, t("Pass", "通过"), "cursorForgery.acceptFile", [item.uri, item.event.id], "action",
           t("Keep file changes and mark reviewed", "保留该文件的修改并标记为已审查"));
       }
     } else if (pending && hasChildren) {
       const hunk = item.fileDiff.hunks[0];
       actions += this.command("compare:" + key, t("Compare", "对比"), "cursorForgery.openHunkDiff", [hunk.uri, hunk.id]);
-      actions += this.command("pass:" + key, t("✓ Pass", "✓ 通过"), "cursorForgery.acceptFile", [item.uri]);
+      actions += this.command("pass:" + key, t("Pass", "通过"), "cursorForgery.acceptFile", [item.uri]);
       actions += this.command("reject:" + key, t("Reject", "拒绝"), "cursorForgery.rejectFile", [item.uri]);
     }
-    const active = pending && this.turns.current?.uri === item.uri.toString();
+    const active = pending && currentUri === item.uri.toString();
     let html = `<div class="row file${active ? " current" : ""}"><div class="identity">${toggle}${name}${meta}</div><div class="actions">${actions}</div></div>`;
     if (hasChildren && this.expanded.has(key)) {
       for (const child of this.tree.getChildren(item)) {

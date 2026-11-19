@@ -294,7 +294,7 @@ export function activate(context: vscode.ExtensionContext): void {
         await vscode.workspace.getConfiguration("agentTrail").update("language", language.value, vscode.ConfigurationTarget.Global);
       }
     }),
-    vscode.commands.registerCommand("cursorForgery.reviewTurn", (item) => item?.externalTurnId ? turnReview.start(item) : turnReview.startPending()),
+    vscode.commands.registerCommand("cursorForgery.reviewTurn", (item) => turnReview.start(item)),
     vscode.commands.registerCommand("cursorForgery.turnReviewActions", () => turnReview.actions()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("agentTrail.language")) { refreshLanguage(); }

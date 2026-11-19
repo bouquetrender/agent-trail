@@ -2,16 +2,41 @@ import * as vscode from "vscode";
 import { localize } from "../localize";
 import type { DiffService } from "../diff/DiffService";
 
+function hunkAnchor(document: vscode.TextDocument, newStartLine: number): vscode.Range {
+  const line = Math.min(newStartLine, document.lineCount - 1);
+  return new vscode.Range(line, 0, line, 0);
+}
+
 export class HunkCodeLensProvider
   implements vscode.CodeLensProvider, vscode.Disposable
 {
   private readonly changeEmitter = new vscode.EventEmitter<void>();
   private readonly diffSubscription: vscode.Disposable;
+  private readonly visibleEditorsSubscription: vscode.Disposable;
+  private readonly hunkHighlight = vscode.window.createTextEditorDecorationType({
+    isWholeLine: true,
+    light: { backgroundColor: "rgba(79, 70, 229, 0.10)" },
+    dark: { backgroundColor: "rgba(167, 139, 250, 0.16)" },
+  });
 
   readonly onDidChangeCodeLenses = this.changeEmitter.event;
 
   constructor(private readonly diffs: DiffService) {
-    this.diffSubscription = diffs.onDidChange(() => this.changeEmitter.fire());
+    this.diffSubscription = diffs.onDidChange(() => {
+      this.updateHighlights();
+      this.changeEmitter.fire();
+    });
+    this.visibleEditorsSubscription = vscode.window.onDidChangeVisibleTextEditors(() => this.updateHighlights());
+    this.updateHighlights();
+  }
+
+  private updateHighlights(): void {
+    for (const editor of vscode.window.visibleTextEditors) {
+      const { document } = editor;
+      if (document.uri.scheme !== "file") { continue; }
+      const hunks = this.diffs.get(document.uri)?.hunks ?? [];
+      editor.setDecorations(this.hunkHighlight, hunks.map((hunk) => hunkAnchor(document, hunk.newStartLine)));
+    }
   }
 
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
@@ -21,8 +46,7 @@ export class HunkCodeLensProvider
     }
 
     return fileDiff.hunks.flatMap((hunk) => {
-      const line = Math.min(hunk.newStartLine, Math.max(document.lineCount - 1, 0));
-      const range = new vscode.Range(line, 0, line, 0);
+      const range = hunkAnchor(document, hunk.newStartLine);
       const args: [string, string] = [hunk.uri, hunk.id];
       return [
         new vscode.CodeLens(range, {
@@ -48,6 +72,8 @@ export class HunkCodeLensProvider
 
   dispose(): void {
     this.diffSubscription.dispose();
+    this.visibleEditorsSubscription.dispose();
+    this.hunkHighlight.dispose();
     this.changeEmitter.dispose();
   }
 }
