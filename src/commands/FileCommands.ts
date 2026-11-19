@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import { localize } from "../localize";
+import type { FileDiff } from "../model";
 import type { DiffService } from "../diff/DiffService";
 import type { BaselineStore } from "../session/BaselineStore";
 import type { ReviewSession } from "../session/ReviewSession";
@@ -17,15 +18,25 @@ export class FileCommands {
     private readonly baselineProvider: BaselineContentProvider,
   ) {}
 
-  async acceptFile(target?: UriCommandTarget | vscode.Uri | string): Promise<void> {
+  async acceptFile(target?: UriCommandTarget | vscode.Uri | string, eventId?: string): Promise<void> {
     const uri = this.resolveUri(target);
-    if (uri) { await this.session.recompute(uri); }
-    if (!uri || !this.diffs.get(uri)) {
-      return this.showNoFileMessage();
-    }
+    if (!uri) { return this.showNoFileMessage(); }
+    const file = this.diffs.get(uri);
+    const observation = this.diffs.getPendingObservation(uri.toString());
+    if (eventId && observation?.id !== eventId) { return; }
+    if (!file && !observation) { return this.showNoFileMessage(); }
+    if (file) { await this.acceptSnapshot(file); }
+    if (observation) { this.session.markFileReviewed(uri.toString(), observation.id); }
+  }
 
+  private async acceptSnapshot(file: FileDiff): Promise<void> {
+    const uri = vscode.Uri.parse(file.uri);
+    await this.session.recompute(uri);
+    if (!this.diffs.get(uri)) { return; }
     const document = await vscode.workspace.openTextDocument(uri);
-    await this.baselineStore.set(uri, document.getText());
+    const hunks = this.diffs.get(uri)?.hunks;
+    if (!hunks || hunks.length !== file.hunks.length || hunks.some((hunk, i) => hunk.id !== file.hunks[i].id)) { return; }
+    await this.session.acceptBaseline(uri, document.getText());
     this.baselineProvider.refresh(uri);
     await this.session.recompute(uri);
   }
@@ -49,16 +60,12 @@ export class FileCommands {
   }
 
   async acceptAll(): Promise<void> {
-    await Promise.all(this.changedUris().map((uri) => this.session.recompute(uri)));
-    const uris = this.changedUris();
-    await Promise.all(
-      uris.map(async (uri) => {
-        const document = await vscode.workspace.openTextDocument(uri);
-        await this.baselineStore.set(uri, document.getText());
-        this.baselineProvider.refresh(uri);
-      }),
-    );
-    await Promise.all(uris.map((uri) => this.session.recompute(uri)));
+    const observations = this.diffs.getObservations();
+    const files = this.diffs.getAll();
+    await Promise.all(files.map((file) => this.acceptSnapshot(file)));
+    for (const event of observations) {
+      this.session.markFileReviewed(event.payload.uri, event.id);
+    }
   }
 
   async rejectAll(): Promise<void> {

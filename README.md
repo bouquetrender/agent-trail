@@ -1,111 +1,31 @@
 # AgentTrail
 
-[English](README.md) | [简体中文](README.zh-CN.md)
+简体中文 · [English](README.en.md)
 
-Review coding-agent file changes and record Codex tool activity in VS Code.
-Agent Changes and Session Timeline both use Codex hooks as their source.
-The extension does not call AI APIs.
-AgentTrail defaults to Simplified Chinese. Run **AgentTrail：切换语言 / Change Language**
-or change `agentTrail.language` in Settings to switch to English during a session.
+AgentTrail 是一个 VS Code 扩展，用来查看 Codex 在本地项目中调用了哪些工具、改动了哪些文件，并直接在编辑器里审查这些变更。
 
-## Getting started
+## 功能
 
-1. Open a workspace; the extension captures a review baseline automatically.
-2. Connect Codex as described below, let it edit files with `apply_patch`, then open
-   **AGENT CHANGES** in Explorer.
-3. Compare changes and **Accept** or **Reject** individual changes, files, or all
-   pending changes. **Accept** keeps the code; **Reject** restores the baseline.
-4. **AGENT CHANGES** shows filenames, added/removed line counts and pending totals.
-   Duplicate names include distinguishing directories; changes show line ranges,
-   using original-file lines for pure deletions.
-5. **SESSION TIMELINE** lists each tool request, result and reported file event
-   separately within its turn, newest first. Events with equal timestamps retain
-   their recorded order. The toolbar filter shows failed calls with both their
-   requests and results. Each turn summarizes files, calls and failures; the status
-   shows waiting for the first event, latest activity or paused recording.
+- **审查代码变更**　在资源管理器的 **Agent 变更** 中点击文件名定位源码，点击文件旁的 **对比** 查看审查基线与当前文件。`apply_patch` 对已有文本文件的修改通过校验后，可按变更块、按文件或一次性接受或拒绝。接受会保留修改，拒绝会还原对应内容。
+- **核对其他文件变化**　脚本或格式化工具运行期间观察到的新增、修改和删除也会列出，点击文件旁的 **✓ 通过** 可直接保留修改并移入历史记录。**待审查** 行的 **✓ 全部通过** 会一次处理当前列表。同期其他程序的写入也可能出现在这里。
+- **按轮次回看**　**会话时间线** 按轮次列出工具调用、执行结果和文件变化，支持筛选失败调用。在 **Agent 变更 → 待审查** 行点击 **审查本轮**。该行下方会显示当前文件，以及继续审查、跳过和退出的按钮。
 
-In **Session Timeline**, hover over a turn and select **Review This Turn**. Pending changes
-open in file and line order. Click **Review turn N** in the status bar to accept, reject,
-skip or exit. Accepting or rejecting the current hunk opens the next one. Skipped
-changes are available the next time you review the turn. Review hunks shared by
-multiple turns in **Agent Changes**.
+## 安装与接入
 
-**History** keeps reviewed changes for reference. **Start Session** / **Reset Session**
-begins a fresh review; previous timelines remain available. **End Agent Session**
-stops recording while keeping review actions available.
+需要桌面版 VS Code **1.138 或更高版本**，以及支持 hooks 的本机 Codex。
 
-With the Codex extension installed, use **Request Change** to send a selected change
-to Codex, or use the selection hover to add code, files, or folders to a thread.
+1. 安装 AgentTrail。已有 `.vsix` 安装包时，在 VS Code 扩展视图的 **…** 菜单中选择 **从 VSIX 安装…**，选中该文件。也可以用下方命令从源码打包安装。
+2. 在 VS Code 中打开并信任项目文件夹，从命令面板执行 **AgentTrail：接入 Codex**。扩展会打开用户级 `~/.codex/hooks.json`。如果设置了 `CODEX_HOME`，请确保 VS Code 与 Codex 使用同一目录。
+3. 在 Codex 中审查并信任 AgentTrail 的 hooks（CLI 中输入 `/hooks`）。保持 VS Code 窗口打开，开始新一轮 Codex 任务，即可在资源管理器的 **会话时间线** 中看到工具调用。
 
-## Connect Codex
+每台机器只需接入一次，其他受信任的本地项目共用这组 hooks。
 
-1. Install the AgentTrail VSIX and open a trusted local project.
-2. Click the plug icon in **SESSION TIMELINE**, or run **AgentTrail: Connect Codex**.
-   Connect once per machine; newly opened trusted local projects connect automatically,
-   including folders added to a multi-root workspace.
-3. The command opens the user-level `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`
-   if `CODEX_HOME` is set in VS Code's environment). Use the same Codex home for VS Code
-   and Codex. AgentTrail uses three shared handlers for all open projects. Reconnecting
-   consolidates older per-project AgentTrail handlers and preserves other hooks; changes
-   to an existing file are backed up alongside it. Events only reach open workspaces
-   containing the activity. The collector script stays in VS Code's extension
-   storage. No project files or Git ignore rules are created or changed.
-4. Review and trust the hooks in Codex (CLI: `/hooks`). Start a new Codex turn after
-   the configuration is loaded. Installing a VSIX alone does not enable recording.
-5. Keep the VS Code window open while Codex works. **End Agent Session** pauses recording;
-   **Start Session** / **Reset Session** resumes it with a fresh review baseline.
+### 从源码打包安装
 
-Requires a Codex runtime supporting `PreToolUse` / `PostToolUse` for `Bash` and
-`apply_patch`, plus `SessionEnd`. See the [Codex hooks documentation](https://learn.chatgpt.com/docs/hooks).
-The extension does not automatically grant hook trust. After an AgentTrail or VS Code update, run
-**Connect Codex** again to install the updated script, then review any changed hook definitions.
-Generated commands contain machine-specific absolute paths; configure each machine separately.
-When upgrading from per-project handlers, connect and review the shared hooks once;
-opening another project no longer adds hooks or requires reconnecting. Close a project
-to stop receiving its events. To disconnect AgentTrail entirely, remove only handlers
-labelled `AgentTrail Codex activity` from the user-level hook file.
-Adding or removing workspace folders captures a fresh review baseline.
-
-If you previously connected with project-level hooks, reconnect and trust the user-level
-hooks, then remove only the old handlers labelled `AgentTrail Codex activity` from
-`<project>/.codex/hooks.json`. Codex loads both sources, so leaving the old handlers can
-run them twice or keep invoking old machine paths. AgentTrail does not automatically
-modify the old project file. Keep any team hooks; if the file contains only AgentTrail
-hooks, it and its `.agenttrail-backup-*` copies can be removed from the repository.
-
-## Requirements and limits
-
-- VS Code **1.138+**. Timeline does not require Shell Integration or a separate Node.js installation;
-  the hook script uses the local VS Code executable. Only local desktop workspaces are supported; hooks must run on the same machine as the extension host.
-- Existing UTF-8 text files support review. Added and deleted files are history only;
-  binary files are excluded.
-- Manual edits in VS Code update the file's baseline. Switching Git branches starts
-  a fresh review. Accepting changes cannot be undone with editor Undo.
-- Both views exclude ordinary file saves, manual terminal commands and activity from other agents.
-  Filesystem notifications only refresh or invalidate review items; they do not prove attribution.
-- `PreToolUse` is displayed as a request, not proof of execution. Only paired results
-  are recorded; requests predating a reset or connection are not reconstructed.
-- File events require a successful `apply_patch` result with explicit paths. Shell-generated
-  files and unsupported result formats are not attributed by timing. Unavailable exit codes,
-  duration and result status remain unknown; failed patches do not create success events.
-- Agent Changes additionally requires an exact reconstruction from the pre-tool contents
-  that matches the post-tool file. Ambiguous/fuzzy patches, CRLF patches, moves and mixed writes
-  are not reviewable. Later unrelated writes invalidate pending review; confirmed history remains.
-  Unreported edits preceding a patch are absorbed into its baseline, so rejection preserves them.
-- Timeline retains command text and metadata, excluding terminal output and prompts. Patch
-  verification transports text snapshots through local temporary event files, removed after reading;
-  snapshots are not stored in timeline events. Closed windows do not accumulate new events.
-  History and timelines are cleared on reload.
-- Your Git index and staging area are left untouched.
-
-## Development
+在仓库根目录使用 Node.js 22 或更高版本执行以下命令。最后一步需要终端可用的 `code` 命令，也可以在扩展视图中选择生成的 `agent-trail.vsix`。
 
 ```sh
-npm install
-npm run compile
-npm run test:unit
-npm run test:integration
+npm ci
+npx @vscode/vsce package --out agent-trail.vsix
+code --install-extension ./agent-trail.vsix
 ```
-
-Press **F5** to launch the Extension Development Host. Integration tests default to
-the latest stable VS Code; set `VSCODE_EXECUTABLE_PATH` to test another installed version.

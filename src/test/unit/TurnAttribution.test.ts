@@ -13,7 +13,7 @@ suite("Turn review attribution", () => {
     const b = a.replace("e\n", "E\n");
     const c = b.replace("A", "X");
     function record(before: string, after: string, turn: string) {
-      index.record(uri, diff(baseline, before), diff(before, after), diff(baseline, after), turn);
+      index.record(uri, diff(baseline, before), diff(before, after), diff(baseline, after), turn, "event-" + turn);
       return diff(baseline, after).map((hunk) => [...index.get(hunk)!]);
     }
     assert.deepStrictEqual(record(baseline, a, "1"), [["1"]]);
@@ -29,8 +29,8 @@ suite("Turn review attribution", () => {
     const a = "new\n" + baseline;
     const b = a.replace("e\n", "E\n");
     const old = diff(baseline, b);
-    index.record(uri, [], diff(baseline, a), diff(baseline, a), "1");
-    index.record(uri, diff(baseline, a), diff(a, b), old, "2");
+    index.record(uri, [], diff(baseline, a), diff(baseline, a), "1", "event-1");
+    index.record(uri, diff(baseline, a), diff(a, b), old, "2", "event-2");
     assert.deepStrictEqual([...index.get(diff(a, b)[0])!], ["2"]);
     const afterReject = diff(baseline, b.slice(4));
     index.afterReject(uri, old, afterReject);

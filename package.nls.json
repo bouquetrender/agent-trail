@@ -1,5 +1,5 @@
 {
-  "extension.description": "观察智能体行为，审查每一步变更。 / Observe coding-agent activity and review every change.",
+  "extension.description": "观察 Agent 行为，审查每一步变更。 / Observe coding-agent activity and review every change.",
   "command.toggleTimelineFailures": "AgentTrail：切换仅显示失败调用",
   "command.toggleTimelineFailures.en": "AgentTrail: Toggle Failed Calls Only",
   "command.connectCodex": "AgentTrail：接入 Codex",
@@ -34,16 +34,12 @@
   "command.reviewTurn.en": "AgentTrail: Review This Turn",
   "menu.moreReviewActions": "更多审查操作",
   "menu.moreReviewActions.en": "More Review Actions",
-  "view.changes": "智能体变更",
+  "view.changes": "Agent 变更",
   "view.timeline": "会话时间线",
   "welcome.codex": "仅记录 Codex 工具活动。接入并信任一次 hooks，即可用于所有本地项目。\n[接入 Codex](command:cursorForgery.connectCodex)",
   "welcome.codex.en": "Record only Codex tool activity. Connect and trust the hooks once for all local projects.\n[Connect Codex](command:cursorForgery.connectCodex)",
-  "welcome.start": "开始会话以监听智能体变更。\n[开始会话](command:cursorForgery.startSession)",
-  "welcome.start.en": "Start a session to watch for agent changes.\n[Start Session](command:cursorForgery.startSession)",
-  "welcome.workspace": "打开工作区文件夹以开始审查智能体变更。\n[打开文件夹](command:vscode.openFolder)",
-  "welcome.workspace.en": "Open a workspace folder to start reviewing agent changes.\n[Open Folder](command:vscode.openFolder)",
-  "welcome.capturing": "正在捕获审查基线…完成后将开始监听文件变化。",
-  "welcome.capturing.en": "Capturing the review baseline… File changes will be monitored when capture finishes.",
-  "welcome.ready": "暂无已确认的 Codex 变更。请接入 Codex 并信任 hooks。\n[接入 Codex](command:cursorForgery.connectCodex)",
-  "welcome.ready.en": "No confirmed Codex changes. Connect Codex and trust its hooks to begin.\n[Connect Codex](command:cursorForgery.connectCodex)"
+  "command.markObservedReviewed": "AgentTrail：标记文件为已审查",
+  "command.markObservedReviewed.en": "AgentTrail: Mark File as Reviewed",
+  "command.collapseChanges": "全部折叠",
+  "command.collapseChanges.en": "Collapse All"
 }

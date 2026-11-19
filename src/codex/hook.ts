@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "crypto";
-import { promises as fs } from "fs";
+import { promises as fs, lstatSync, readdirSync } from "fs";
 import * as path from "path";
 import { TextDecoder } from "util";
 
@@ -10,6 +10,16 @@ export interface CodexPatch {
   readonly after: string | null;
 }
 
+export interface PatchReviewNote {
+  readonly path: string;
+  readonly reason: "crlf" | "rename" | "missing-before";
+}
+
+interface FileObservation {
+  readonly path: string;
+  readonly kind: "A" | "M" | "D";
+}
+
 export interface CodexHookEvent {
   readonly version: 1;
   readonly id: string;
@@ -18,15 +28,19 @@ export interface CodexHookEvent {
   readonly sessionId: string;
   readonly turnId: string;
   readonly callId: string;
-  readonly phase: "requested" | "completed" | "session-end";
-  readonly tool: "Bash" | "apply_patch" | "";
+  readonly phase: "turn-start" | "requested" | "completed" | "turn-end" | "session-end";
+  readonly tool: string;
   readonly command: string;
   readonly cwd: string;
+  readonly sessionCwd?: string;
   readonly outcome: "succeeded" | "failed" | "unknown";
   readonly exitCode?: number;
   readonly durationMs?: number;
   readonly files: readonly { readonly path: string; readonly kind: "A" | "M" | "D"; readonly content?: string | null }[];
+  readonly observedSince?: number;
+  readonly observed?: readonly FileObservation[];
   readonly patches: readonly CodexPatch[];
+  readonly reviewNotes?: readonly PatchReviewNote[];
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {
@@ -45,25 +59,30 @@ function allowedFile(root: string, target: string): boolean {
 
 export function normalizeHook(input: unknown, workspace: string, timestamp = Date.now()): CodexHookEvent | undefined {
   if (!isObject(input) || typeof input.session_id !== "string" || !input.session_id ||
-      typeof input.cwd !== "string" || !path.isAbsolute(input.cwd) || !isWithin(workspace, input.cwd)) {
+      typeof input.cwd !== "string" || !path.isAbsolute(input.cwd)) {
     return undefined;
   }
-  const phase = input.hook_event_name === "PreToolUse" ? "requested"
+  const phase = input.hook_event_name === "UserPromptSubmit" ? "turn-start"
+    : input.hook_event_name === "PreToolUse" ? "requested"
     : input.hook_event_name === "PostToolUse" ? "completed"
+      : (input.hook_event_name === "Stop" || input.hook_event_name === "Interrupt") ? "turn-end"
       : input.hook_event_name === "SessionEnd" ? "session-end" : undefined;
   if (!phase) {
     return undefined;
   }
+  if ((phase === "turn-start" || phase === "turn-end") && (typeof input.turn_id !== "string" || !input.turn_id)) {
+    return undefined;
+  }
   const tool = input.tool_name;
   const toolInput = isObject(input.tool_input) ? input.tool_input : {};
-  if (phase !== "session-end" && ((tool !== "Bash" && tool !== "apply_patch") ||
-      typeof input.tool_use_id !== "string" || !input.tool_use_id || typeof toolInput.command !== "string")) {
+  if ((phase === "requested" || phase === "completed") && (typeof tool !== "string" || !tool ||
+      typeof input.tool_use_id !== "string" || !input.tool_use_id)) {
     return undefined;
   }
   const cwdInput = typeof toolInput.workdir === "string" ? toolInput.workdir
     : typeof toolInput.cwd === "string" ? toolInput.cwd : input.cwd;
   const cwd = path.resolve(input.cwd, cwdInput);
-  if (!isWithin(workspace, cwd)) {
+  if (!isWithin(workspace, cwd) && !isWithin(workspace, input.cwd)) {
     return undefined;
   }
   let response: unknown = input.tool_response;
@@ -126,9 +145,10 @@ export function normalizeHook(input: unknown, workspace: string, timestamp = Dat
     turnId,
     callId,
     phase,
-    tool: tool === "Bash" || tool === "apply_patch" ? tool : "",
+    tool: typeof tool === "string" ? tool : "",
     command: tool === "Bash" && typeof toolInput.command === "string" ? toolInput.command : "",
     cwd,
+    sessionCwd: input.cwd,
     outcome,
     exitCode,
     durationMs: durationMs !== undefined && Number.isFinite(durationMs) && durationMs >= 0 ? durationMs : undefined,
@@ -143,9 +163,10 @@ export function isHookEvent(value: unknown): value is CodexHookEvent {
     typeof value.timestamp === "number" && Number.isFinite(value.timestamp) &&
     typeof value.sessionId === "string" && value.sessionId.length > 0 &&
     typeof value.turnId === "string" && typeof value.callId === "string" &&
-    (value.phase === "requested" || value.phase === "completed" || value.phase === "session-end") &&
-    (value.tool === "Bash" || value.tool === "apply_patch" || value.tool === "") &&
+    (value.phase === "turn-start" || value.phase === "requested" || value.phase === "completed" || value.phase === "turn-end" || value.phase === "session-end") &&
+    typeof value.tool === "string" &&
     typeof value.command === "string" && typeof value.cwd === "string" && path.isAbsolute(value.cwd) &&
+    (value.sessionCwd === undefined || (typeof value.sessionCwd === "string" && path.isAbsolute(value.sessionCwd))) &&
     (value.outcome === "succeeded" || value.outcome === "failed" || value.outcome === "unknown") &&
     (value.exitCode === undefined || (typeof value.exitCode === "number" && Number.isInteger(value.exitCode))) &&
     (value.durationMs === undefined || (typeof value.durationMs === "number" && Number.isFinite(value.durationMs) && value.durationMs >= 0)) &&
@@ -153,6 +174,15 @@ export function isHookEvent(value: unknown): value is CodexHookEvent {
       typeof file.path === "string" && path.isAbsolute(file.path) && typeof value.workspace === "string" && allowedFile(value.workspace, file.path) &&
       (file.kind === "A" || file.kind === "M" || file.kind === "D") &&
       (file.content === undefined || file.content === null || typeof file.content === "string")) &&
+    (value.observedSince === undefined || (typeof value.observedSince === "number" && Number.isFinite(value.observedSince))) &&
+    (value.observed === undefined || (Array.isArray(value.observed) && value.observed.every((file: unknown) =>
+      isObject(file) && typeof file.path === "string" && path.isAbsolute(file.path) &&
+      typeof value.workspace === "string" && allowedFile(value.workspace, file.path) &&
+      (file.kind === "A" || file.kind === "M" || file.kind === "D")))) &&
+    (value.reviewNotes === undefined || (Array.isArray(value.reviewNotes) && value.reviewNotes.every((note: unknown) =>
+      isObject(note) && typeof note.path === "string" && path.isAbsolute(note.path) &&
+      typeof value.workspace === "string" && allowedFile(value.workspace, note.path) &&
+      (note.reason === "crlf" || note.reason === "rename" || note.reason === "missing-before")))) &&
     Array.isArray(value.patches) && value.patches.every((patch: unknown) => isObject(patch) &&
       typeof patch.path === "string" && path.isAbsolute(patch.path) && typeof value.workspace === "string" && allowedFile(value.workspace, patch.path) &&
       (patch.kind === "A" || patch.kind === "M" || patch.kind === "D") &&
@@ -218,12 +248,14 @@ async function readSnapshot(filename: string, workspace: string): Promise<string
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch (error) {
     if (isMissing(error)) { return null; }
-    if (error instanceof TypeError) { return undefined; }
+    if (error instanceof TypeError || (isObject(error) && (error.code === "EACCES" || error.code === "EPERM"))) { return undefined; }
     throw error;
   }
 }
 
-export async function capturePatch(command: string, cwd: string, workspace: string): Promise<readonly CodexPatch[]> {
+export async function capturePatch(
+  command: string, cwd: string, workspace: string, reviewNotes: PatchReviewNote[] = [],
+): Promise<readonly CodexPatch[]> {
   const lines = command.trim().split("\n");
   if (lines[0] !== "*** Begin Patch" || lines[lines.length - 1] !== "*** End Patch") { return []; }
   const patches: CodexPatch[] = [];
@@ -242,10 +274,19 @@ export async function capturePatch(command: string, cwd: string, workspace: stri
       patches.push({ path: filename, kind: "A", before, after: body.length ? `${body.map((line) => line.slice(1)).join("\n")}\n` : "" });
     } else if (header[1] === "Delete" && typeof before === "string" && body.length === 0) {
       patches.push({ path: filename, kind: "D", before, after: null });
-    } else if (header[1] === "Update" && typeof before === "string") {
+    } else if (header[1] === "Update") {
       const moveHeader = body[0];
       const move = moveHeader?.startsWith("*** Move to: ") ? path.resolve(cwd, moveHeader.slice(13)) : undefined;
-      if (move) { body.shift(); }
+      if (move) {
+        body.shift();
+        reviewNotes.push({ path: filename, reason: "rename" });
+        if (allowedFile(workspace, move)) { reviewNotes.push({ path: move, reason: "rename" }); }
+      } else if (typeof before !== "string") {
+        reviewNotes.push({ path: filename, reason: "missing-before" });
+      } else if (before.includes("\r\n")) {
+        reviewNotes.push({ path: filename, reason: "crlf" });
+      }
+      if (typeof before !== "string") { continue; }
       const after = applyExactPatch(before, body);
       if (after === undefined) { continue; }
       if (move) {
@@ -260,11 +301,13 @@ export async function capturePatch(command: string, cwd: string, workspace: stri
   return patches.filter((item, index) => patches.findIndex((other) => other.path === item.path) === index);
 }
 
-export async function captureHook(input: unknown, workspace: string): Promise<CodexHookEvent | undefined> {
-  const event = normalizeHook(input, workspace);
+export async function captureHook(input: unknown, workspace: string, timestamp = Date.now()): Promise<CodexHookEvent | undefined> {
+  const event = normalizeHook(input, workspace, timestamp);
   if (!event || event.tool !== "apply_patch" || !isObject(input) || !isObject(input.tool_input)) { return event; }
   if (event.phase === "requested" && typeof input.tool_input.command === "string") {
-    return { ...event, patches: await capturePatch(input.tool_input.command, event.cwd, workspace) };
+    const reviewNotes: PatchReviewNote[] = [];
+    const patches = await capturePatch(input.tool_input.command, event.cwd, workspace, reviewNotes);
+    return reviewNotes.length ? { ...event, patches, reviewNotes } : { ...event, patches };
   }
   return { ...event, files: await Promise.all(event.files.map(async (file) => ({
     ...file, content: await readSnapshot(file.path, workspace),
@@ -280,24 +323,150 @@ export function eventDirectory(storage: string, workspace: string): string {
   return path.join(storage, "codex-events", key);
 }
 
-async function relayWorkspace(input: unknown, storage: string, workspace: string): Promise<void> {
+interface WorkspaceSnapshot {
+  startedAt: number;
+  files: [string, string][];
+  unreadable: string[];
+}
+
+// This scan runs in the short-lived hook process, never on the extension host.
+// Only file metadata is needed, including for ignored, binary and already-dirty files.
+function scanWorkspace(workspace: string, storage: string): WorkspaceSnapshot {
+  const snapshot: WorkspaceSnapshot = { startedAt: Date.now(), files: [], unreadable: [] };
+  function visit(directory: string): void {
+    const absolute = path.join(workspace, directory);
+    let entries;
+    try { entries = readdirSync(absolute, { withFileTypes: true }); }
+    catch { snapshot.unreadable.push(directory); return; }
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === "node_modules") { continue; }
+      const relative = path.join(directory, entry.name);
+      const filename = path.join(absolute, entry.name);
+      if (filename === storage) { continue; }
+      if (entry.isDirectory()) { visit(relative); continue; }
+      if (!entry.isFile() && !entry.isSymbolicLink()) { continue; }
+      try {
+        const stat = lstatSync(filename, { bigint: true });
+        snapshot.files.push([relative, [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/")]);
+      } catch { snapshot.unreadable.push(relative); }
+    }
+  }
+  visit("");
+  return snapshot;
+}
+
+function changedFiles(before: WorkspaceSnapshot, after: WorkspaceSnapshot, workspace: string): FileObservation[] {
+  const old = new Map(before.files);
+  const next = new Map(after.files);
+  const unreadable = [...before.unreadable, ...after.unreadable];
+  const changes: FileObservation[] = [];
+  for (const name of new Set([...old.keys(), ...next.keys()])) {
+    if (old.get(name) === next.get(name) ||
+        unreadable.some((part) => !part || name === part || name.startsWith(part + path.sep))) { continue; }
+    changes.push({ path: path.join(workspace, name), kind: !next.has(name) ? "D" : old.has(name) ? "M" : "A" });
+  }
+  return changes;
+}
+
+function digest(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+async function readState<T>(filename: string): Promise<T | undefined> {
+  try { return JSON.parse(await fs.readFile(filename, "utf8")) as T; }
+  catch (error) { if (isMissing(error)) { return undefined; } throw error; }
+}
+
+// Link an already-complete file into place. Concurrent calls share the earliest turn baseline.
+async function writeOnce(filename: string, value: unknown): Promise<void> {
+  const temporary = filename + "." + randomUUID();
+  await fs.writeFile(temporary, JSON.stringify(value), { mode: 0o600 });
+  try { await fs.link(temporary, filename); }
+  catch (error) { if (!isObject(error) || error.code !== "EEXIST") { throw error; } }
+  finally { await fs.unlink(temporary); }
+}
+
+async function observeCall(
+  event: CodexHookEvent, inbox: string, scan: () => WorkspaceSnapshot,
+): Promise<CodexHookEvent> {
+  const sessionDir = path.join(inbox, "calls-" + digest(event.sessionId));
+  if (event.phase === "session-end") {
+    await fs.rm(sessionDir, { recursive: true, force: true });
+    return event;
+  }
+  const turnDir = path.join(sessionDir, digest(event.turnId));
+  const turnStart = path.join(turnDir, "start");
+  const call = digest(event.callId);
+  const beforePath = path.join(turnDir, "pre-" + call);
+  if (event.phase === "turn-start") {
+    await fs.mkdir(turnDir, { recursive: true, mode: 0o700 });
+    await writeOnce(turnStart, scan());
+    return event;
+  }
+  if (event.phase === "requested") {
+    await fs.mkdir(turnDir, { recursive: true, mode: 0o700 });
+    const before = scan();
+    await writeOnce(beforePath, before);
+    if (event.turnId && isWithin(event.workspace, event.sessionCwd ?? event.cwd)) {
+      try { await fs.link(beforePath, turnStart); }
+      catch (error) { if (!isObject(error) || error.code !== "EEXIST") { throw error; } }
+    }
+    return event;
+  }
+  const ending = event.phase === "turn-end";
+  const before = await readState<WorkspaceSnapshot>(ending ? turnStart : beforePath);
+  if (!before) { return event; }
+  const after = scan();
+  if (ending) {
+    // A tool may create a file that a background task deletes before the turn ends.
+    // Compare with each path's last reported state, including paths absent at turn start.
+    const files = new Map(before.files);
+    const results = [];
+    for (const name of await fs.readdir(turnDir)) {
+      if (!/^post-[a-f0-9]{64}$/.test(name)) { continue; }
+      const result = await readState<{ at: number; entries: [string, string | null][] }>(path.join(turnDir, name));
+      if (result) { results.push(result); }
+    }
+    for (const result of results.sort((a, b) => a.at - b.at)) {
+      for (const [name, stamp] of result.entries) {
+        if (stamp === null) { files.delete(name); } else { files.set(name, stamp); }
+      }
+    }
+    before.files = [...files];
+  }
+  const observed = changedFiles(before, after, event.workspace);
+  if (ending) {
+    await fs.rm(turnDir, { recursive: true, force: true });
+  } else {
+    if (event.turnId && isWithin(event.workspace, event.sessionCwd ?? event.cwd) && (observed.length || event.files.length)) {
+      const stamps = new Map(after.files);
+      const names = new Set([...observed, ...event.files].map((file) => path.relative(event.workspace, file.path)));
+      const entries = [...names].map((name) => [name, stamps.get(name) ?? null]);
+      await writeOnce(path.join(turnDir, "post-" + call), { at: after.startedAt, entries });
+    }
+    await fs.unlink(beforePath);
+  }
+  return { ...event, observed, observedSince: before.startedAt };
+}
+
+async function relayWorkspace(input: unknown, storage: string, workspace: string, timestamp: number): Promise<void> {
   const directory = eventDirectory(storage, workspace);
   const listeners = await fs.readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
     if (isMissing(error)) { return []; }
     throw error;
   });
   let event: CodexHookEvent | undefined;
+  let snapshot: WorkspaceSnapshot | undefined;
   for (const listener of listeners) {
     if (!listener.isDirectory()) { continue; }
     const inbox = path.join(directory, listener.name);
     try {
       const lease: unknown = JSON.parse(await fs.readFile(path.join(inbox, "lease.json"), "utf8"));
       if (!isObject(lease) || typeof lease.expiresAt !== "number" || lease.expiresAt < Date.now()) { continue; }
-      event ??= await captureHook(input, workspace);
+      event ??= await captureHook(input, workspace, timestamp);
       if (!event) { return; }
-      const temporary = path.join(inbox, `${randomUUID()}.tmp`);
-      await fs.writeFile(temporary, JSON.stringify(event), { mode: 0o600 });
-      await fs.rename(temporary, path.join(inbox, `${event.id}.json`));
+      const observed = await observeCall(event, inbox, () => snapshot ??= scanWorkspace(workspace, storage));
+      await writeOnce(path.join(inbox, `${event.id}.json`), observed);
     } catch (error) {
       if (!isMissing(error)) { throw error; }
     }
@@ -317,12 +486,27 @@ async function relay(): Promise<void> {
   if (!isObject(input) || typeof input.cwd !== "string" || !path.isAbsolute(input.cwd)) { return; }
   const cwd = await fs.realpath(input.cwd);
   input.cwd = cwd;
+  const toolInput = isObject(input.tool_input) ? input.tool_input : {};
+  const workdir = typeof toolInput.workdir === "string" ? toolInput.workdir : toolInput.cwd;
+  const roots = new Set<string>();
+  const workingDirectories = [cwd];
+  if (typeof workdir === "string") {
+    const target = path.resolve(cwd, workdir);
+    const canonical = await fs.realpath(target).catch(() => target);
+    workingDirectories.push(canonical);
+    if (typeof toolInput.workdir === "string") { toolInput.workdir = canonical; }
+    else { toolInput.cwd = canonical; }
+  }
   // Readers register automatically when a trusted project opens. Check its ancestors
   // so tools running in subdirectories also reach the matching workspace(s).
-  for (let workspace = cwd; ; workspace = path.dirname(workspace)) {
-    await relayWorkspace(input, storage, workspace);
-    if (path.dirname(workspace) === workspace) { break; }
+  for (const directory of workingDirectories) {
+    for (let workspace = directory; !roots.has(workspace); workspace = path.dirname(workspace)) {
+      roots.add(workspace);
+    }
   }
+  const timestamp = Date.now();
+  for (const workspace of roots) { await relayWorkspace(input, storage, workspace, timestamp); }
+  if (input.hook_event_name === "Stop") { process.stdout.write("{}"); }
 }
 
 if (require.main === module) {

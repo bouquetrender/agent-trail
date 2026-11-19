@@ -29,7 +29,7 @@ export function mergeHooks(value: unknown, command: string): Record<string, unkn
     throw new Error("Codex hooks.json must contain an object with an optional hooks object.");
   }
   const hooks = { ...(isObject(value.hooks) ? value.hooks : {}) };
-  for (const event of ["PreToolUse", "PostToolUse", "SessionEnd"]) {
+  for (const event of ["UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "Interrupt", "SessionEnd"]) {
     const groups = hooks[event] ?? [];
     if (!Array.isArray(groups) || !groups.every((group: unknown) => isObject(group) && Array.isArray(group.hooks))) {
       throw new Error(`Invalid Codex ${event} hook configuration; existing configuration was not changed.`);
@@ -45,8 +45,7 @@ export function mergeHooks(value: unknown, command: string): Record<string, unkn
       }
     }
     hooks[event] = [...preserved, {
-      ...(event === "SessionEnd" ? {} : { matcher: "^(Bash|apply_patch)$" }),
-      hooks: [{ type: "command", command, timeout: 5, statusMessage: OWNER }],
+      hooks: [{ type: "command", command, timeout: event === "Interrupt" ? 3 : 30, statusMessage: OWNER }],
     }];
   }
   return { ...value, hooks };

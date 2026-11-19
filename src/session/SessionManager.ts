@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import type { AgentEvent, AgentEventInput, AgentSession } from "./AgentSession";
+import type { AgentEvent, AgentEventInput, AgentSession, FileReviewStatus } from "./AgentSession";
 import { EventStore } from "./EventStore";
 
 export class SessionManager {
@@ -91,6 +91,14 @@ export class SessionManager {
       payload: { summary },
     });
     return this.getSession(session.id);
+  }
+
+  getFileReview(event: AgentEvent): FileReviewStatus | undefined {
+    return this.eventStore.getFileReview(event.id) ?? ("review" in event.payload ? event.payload.review : undefined);
+  }
+
+  setFileReview(ids: Iterable<string>, status: FileReviewStatus): void {
+    this.eventStore.setFileReview(ids, status);
   }
 
   getCurrentSession(): AgentSession | undefined {

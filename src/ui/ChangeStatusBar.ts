@@ -44,9 +44,12 @@ export class ChangeStatusBar implements vscode.Disposable {
       this.item.tooltip = localize("Start an AgentTrail session", "开始审查会话");
       return;
     }
-    const files = this.diffs.getFileCount();
+    const files = this.diffs.getListedFileCount();
     const count = this.diffs.getHunkCount();
     this.item.text = localize(`$(diff) ${files} file${files === 1 ? "" : "s"} · ${count} change${count === 1 ? "" : "s"}`, `$(diff) ${files} 个文件 · ${count} 处变更`);
+    if (this.diffs.getObservationCount()) {
+      this.item.text = localize(`$(diff) ${files} pending files`, `$(diff) ${files} 个文件待审查`);
+    }
     this.item.tooltip = localize("AgentTrail is watching for changes. Click to review pending changes.", "正在监听变更，点击查看待审查变更。");
   }
 }

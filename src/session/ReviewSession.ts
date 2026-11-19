@@ -6,6 +6,7 @@ import { DiffService } from "../diff/DiffService";
 import { computeHunks } from "../diff/computeHunks";
 import { TurnAttribution } from "../diff/TurnAttribution";
 import type { BaselineStore } from "./BaselineStore";
+import type { FileReviewStatus } from "./AgentSession";
 import { EventStore } from "./EventStore";
 import { FileChangeCollector } from "./FileChangeCollector";
 import { GitBranchWatcher } from "./GitBranchWatcher";
@@ -53,15 +54,24 @@ export class ReviewSession implements vscode.Disposable {
     readonly diffs: DiffService,
     readonly agentSessions = new SessionManager(new EventStore()),
   ) {
-    this.codexEvents = new CodexEventCollector(agentSessions, (patch, sessionId, turnId) => {
+    this.codexEvents = new CodexEventCollector(agentSessions, (patch, fileEvent) => {
       const generation = this.generation;
       this.pendingCodexChanges = this.pendingCodexChanges
-        .then(() => this.confirmCodexChange(patch, generation, JSON.stringify([sessionId, turnId])))
+        .then(async () => {
+          await this.confirmCodexChange(patch, generation, JSON.stringify([fileEvent.sessionId, fileEvent.externalTurnId]), fileEvent.id);
+          const status = this.agentSessions.getFileReview(fileEvent);
+          if (generation === this.generation && status && ["no-baseline", "unsaved", "unavailable", "content-changed"].includes(status)) {
+            this.diffs.recordObservation(fileEvent);
+          }
+        })
         .catch((error: unknown) => {
+          this.agentSessions.setFileReview([fileEvent.id], generation === this.generation ? "unavailable" : "reset");
+          if (generation === this.generation) { this.diffs.recordObservation(fileEvent); }
           const message = error instanceof Error ? error.message : String(error);
           void vscode.window.showErrorMessage(localize(`AgentTrail could not record a Codex change: ${message}`, `无法记录 Codex 变更：${message}`));
         });
-    }, (filename) => (this.workspaceUri(filename) ?? vscode.Uri.file(filename)).toString());
+    }, (filename) => (this.workspaceUri(filename) ?? vscode.Uri.file(filename)).toString(),
+    (event) => this.diffs.recordObservation(event));
     this.collector = new FileChangeCollector((uri) => this.handleFileSystemChange(uri));
     this.documentChangeSubscription = vscode.workspace.onDidChangeTextDocument(
       (event) => this.handleDocumentChange(event),
@@ -158,7 +168,11 @@ export class ReviewSession implements vscode.Disposable {
   async recompute(uri: vscode.Uri): Promise<void> {
     const content = this.confirmedContents.get(uri.toString());
     if (this.active && this.baselineStore.has(uri) && content !== undefined) {
-      await this.diffs.recompute(uri, content);
+      const generation = this.generation;
+      const result = await this.diffs.recompute(uri, content);
+      if (result && generation === this.generation && content === this.confirmedContents.get(uri.toString())) {
+        this.agentSessions.setFileReview(this.turnAttribution.fileEvents(uri.toString()), result);
+      }
     } else {
       this.diffs.removePending(uri);
     }
@@ -168,36 +182,64 @@ export class ReviewSession implements vscode.Disposable {
     await this.pendingCodexChanges;
   }
 
-  private async confirmCodexChange(patch: CodexPatch, generation: number, turn: string): Promise<void> {
-    if (!this.active || generation !== this.generation) { return; }
+  private forgetFile(key: string, reason: FileReviewStatus): void {
+    this.agentSessions.setFileReview(this.turnAttribution.fileEvents(key), reason);
+    this.turnAttribution.forget(key);
+  }
+
+  markFileReviewed(uri: string, eventId: string): void {
+    if (this.diffs.dismissObservation(uri, eventId)) {
+      this.agentSessions.setFileReview([eventId], "reviewed");
+    }
+  }
+
+  async acceptBaseline(uri: vscode.Uri, baseline: string): Promise<void> {
+    const generation = this.generation;
+    await this.baselineStore.set(uri, baseline);
+    const key = uri.toString();
+    const content = this.confirmedContents.get(key);
+    if (generation === this.generation && content !== undefined) {
+      const remaining = computeHunks(key, baseline, content);
+      this.agentSessions.setFileReview(this.turnAttribution.afterAccept(key, remaining), "reviewed");
+    }
+  }
+
+  private async confirmCodexChange(patch: CodexPatch, generation: number, turn: string, eventId: string): Promise<void> {
+    const status = (reason: FileReviewStatus) => this.agentSessions.setFileReview([eventId], reason);
+    if (!this.active || generation !== this.generation) { return status("reset"); }
     const uri = this.workspaceUri(patch.path);
-    if (!uri) { return; }
+    if (!uri) { return status("no-baseline"); }
     const key = uri.toString();
     if (patch.kind !== "M") {
-      this.turnAttribution.forget(key);
+      this.forgetFile(key, "superseded");
       this.confirmedContents.delete(key);
       this.diffs.recordWholeFileChange(uri, patch.kind === "A" ? "added" : "deleted");
       return;
     }
-    if (!this.baselineStore.has(uri) || patch.before === null || patch.after === null) { return; }
+    if (!this.baselineStore.has(uri)) { return status("no-baseline"); }
+    if (patch.before === null || patch.after === null) { return status("unverified-patch"); }
     const patchHunks = this.diffs.recordConfirmedChange(uri, patch.before, patch.after);
     const document = await vscode.workspace.openTextDocument(uri);
-    if (generation !== this.generation || document.isDirty) { return; }
+    if (generation !== this.generation) { return status("reset"); }
+    if (document.isDirty) { return status("unsaved"); }
     // Absorb unreported edits before this operation; never offer to reject them as Codex changes.
     let baseline: string | undefined;
     if (this.confirmedContents.get(key) !== patch.before) {
-      this.turnAttribution.forget(key);
+      this.forgetFile(key, "content-changed");
       await this.baselineStore.set(uri, patch.before);
-      if (generation !== this.generation) { return; }
+      if (generation !== this.generation) { return status("reset"); }
       this.baselineChangeEmitter.fire(uri);
       baseline = patch.before;
     } else {
       baseline = await this.baselineStore.get(uri);
     }
-    if (baseline === undefined || generation !== this.generation) { return; }
+    if (generation !== this.generation) { return status("reset"); }
+    if (baseline === undefined) { return status("no-baseline"); }
     const previous = computeHunks(key, baseline, patch.before);
     const current = baseline === patch.before ? patchHunks : computeHunks(key, baseline, patch.after);
-    this.turnAttribution.record(key, previous, patchHunks, current, turn);
+    const removed = this.turnAttribution.record(key, previous, patchHunks, current, turn, eventId);
+    this.agentSessions.setFileReview(removed, "superseded");
+    if (!this.turnAttribution.fileEvents(key).has(eventId)) { status("no-change"); }
     this.confirmedContents.set(key, patch.after);
     await this.recompute(uri);
   }
@@ -224,7 +266,8 @@ export class ReviewSession implements vscode.Disposable {
           if (generation !== this.generation) { break; }
           const key = uri.toString();
           const content = document.getText();
-          this.turnAttribution.afterReject(key, previous[index], baseline === undefined ? [] : computeHunks(key, baseline, content));
+          const remaining = baseline === undefined ? [] : computeHunks(key, baseline, content);
+          this.agentSessions.setFileReview(this.turnAttribution.afterReject(key, previous[index], remaining), "reviewed");
           this.confirmedContents.set(key, content);
         }
       }
@@ -277,6 +320,7 @@ export class ReviewSession implements vscode.Disposable {
 
   private handleFileSystemChange(uri: vscode.Uri): void {
     this.externalChangeTimes.set(uri.toString(), Date.now());
+    this.agentSessions.setFileReview(this.turnAttribution.fileEvents(uri.toString()), "checking");
     this.diffs.removePending(uri);
     this.scheduleRecompute(uri);
   }
@@ -294,6 +338,7 @@ export class ReviewSession implements vscode.Disposable {
       return;
     }
 
+    this.agentSessions.setFileReview(this.turnAttribution.fileEvents(key), "checking");
     this.diffs.removePending(document.uri);
     const existing = this.documentOriginTimers.get(key);
     if (existing) {
@@ -353,7 +398,7 @@ export class ReviewSession implements vscode.Disposable {
         return;
       }
       this.baselineChangeEmitter.fire(document.uri);
-      this.turnAttribution.forget(key);
+      this.forgetFile(key, "editor-baseline");
       this.confirmedContents.delete(key);
       this.diffs.removePending(document.uri);
     } finally {
@@ -380,6 +425,9 @@ export class ReviewSession implements vscode.Disposable {
     this.pendingUserEdits.clear();
     this.internalEdits.clear();
     this.externalChangeTimes.clear();
+    for (const key of this.confirmedContents.keys()) {
+      this.agentSessions.setFileReview(this.turnAttribution.fileEvents(key), "reset");
+    }
     this.turnAttribution.clear();
     this.confirmedContents.clear();
     this.active = false;

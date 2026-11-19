@@ -12,6 +12,7 @@ import { AgentEventItem, AgentSessionItem, AgentTurnItem, SessionTimelineProvide
 import { WorkspaceBaselineStore } from "../../session/WorkspaceBaselineStore";
 import { ChangeStatusBar } from "../../ui/ChangeStatusBar";
 import { SelectionHoverProvider } from "../../ui/SelectionHoverProvider";
+import { HunkCommands } from "../../commands/HunkCommands";
 import { FileCommands } from "../../commands/FileCommands";
 import { BaselineContentProvider } from "../../ui/BaselineContentProvider";
 import {
@@ -20,6 +21,7 @@ import {
   CurrentTurnItem,
   FileChangeItem,
   HunkChangeItem,
+  ObservedFileItem,
 } from "../../ui/ChangeTreeProvider";
 
 const ORIGINAL = "alpha\nbeta\ngamma\n";
@@ -830,7 +832,7 @@ suite("AgentTrail extension", function () {
     }
   });
 
-  test("records added and deleted files only in agent change history", async function () {
+  test("lists additions and deletions for file-level review and retains lifecycle history", async function () {
     this.timeout(5_000);
     const store = new MemoryBaselineStore();
     const diffs = new DiffService(store);
@@ -847,7 +849,8 @@ suite("AgentTrail extension", function () {
 
       const rootsAfterCreate = provider.getChildren();
       assert.strictEqual(rootsAfterCreate.length, 2);
-      assert.deepStrictEqual(provider.getChildren(rootsAfterCreate[0]), []);
+      assert.ok(provider.getChildren(rootsAfterCreate[0]).some((item) => item instanceof ObservedFileItem &&
+        item.uri.toString() === createdUri.toString()));
       const addedFiles = provider.getChildren(rootsAfterCreate[1]);
       assert.strictEqual(addedFiles.length, 1);
       const addedFile = addedFiles[0];
@@ -863,8 +866,12 @@ suite("AgentTrail extension", function () {
       await codexWrite(createdUri, null, session);
       await waitForWatcher();
 
-      assert.deepStrictEqual(provider.getChildren(rootsAfterCreate[0]), []);
+      const pending = provider.getChildren(rootsAfterCreate[0]);
+      assert.strictEqual(pending.length, 1);
+      assert.ok(pending[0] instanceof ObservedFileItem && pending[0].event.type === "file-deleted");
       assert.strictEqual(session.agentSessions.getSessions().length, 1);
+      const fileEvents = session.agentSessions.getSessions()[0].events.filter((event) => "uri" in event.payload);
+      assert.deepStrictEqual(fileEvents.map((event) => session.agentSessions.getFileReview(event)), ["added", "no-baseline", "deleted"]);
       const lifecycleFiles = provider.getChildren(rootsAfterCreate[1]);
       assert.deepStrictEqual(
         lifecycleFiles.map((item) =>
@@ -886,7 +893,7 @@ suite("AgentTrail extension", function () {
     }
   });
 
-  test("removes a deleted existing file from the current turn", async () => {
+  test("replaces an existing pending hunk with a file-level deletion", async () => {
     await vscode.workspace.fs.writeFile(deletedUri, Buffer.from("before\n"));
     const store = new MemoryBaselineStore();
     const diffs = new DiffService(store);
@@ -905,7 +912,10 @@ suite("AgentTrail extension", function () {
       await codexWrite(deletedUri, null, session);
       await waitForWatcher();
 
-      assert.deepStrictEqual(provider.getChildren(rootsAfterModify[0]), []);
+      const pending = provider.getChildren(rootsAfterModify[0]);
+      assert.strictEqual(pending.length, 1);
+      assert.ok(pending[0] instanceof ObservedFileItem && pending[0].event.type === "file-deleted");
+      assert.strictEqual(diffs.getFileCount(), 0);
       const deletedHistory = provider
         .getChildren(rootsAfterModify[1])
         .filter(
@@ -1044,10 +1054,14 @@ suite("AgentTrail extension", function () {
       assert.strictEqual(await store.get(sampleUri), before);
       assert.strictEqual(session.diffs.get(sampleUri)?.hunks.length, 1);
       assert.strictEqual(session.diffs.get(sampleUri)?.hunks[0].baselineText, "beta\n");
+      const fileEvent = session.agentSessions.getSessions()[0].events.find((event) => event.type === "file-modified");
+      assert.ok(fileEvent);
+      assert.strictEqual(session.agentSessions.getFileReview(fileEvent), "pending");
       const later = `${after}another writer\n`;
       await vscode.workspace.fs.writeFile(sampleUri, Buffer.from(later));
       await waitForWatcher();
       assert.strictEqual(session.diffs.get(sampleUri), undefined);
+      assert.strictEqual(session.agentSessions.getFileReview(fileEvent), "content-changed");
       await commands.rejectFile(sampleUri);
       assert.strictEqual((await vscode.workspace.openTextDocument(sampleUri)).getText(), later);
       const history = session.diffs.getAllAgentChanges();
@@ -1232,17 +1246,21 @@ suite("AgentTrail extension", function () {
     const titles: string[] = [];
     vscode.window.showQuickPick = (async (items: { action?: string; value?: string }[], options: vscode.QuickPickOptions) => {
       if (items.some((item) => item.value === "zh-CN")) { return items.find((item) => item.value === "zh-CN"); }
+      if (options.title === "Select a turn to review") {
+        assert.strictEqual(items.length, 2);
+        return items.find((item) => (item as { externalTurnId?: string }).externalTurnId === "first");
+      }
       titles.push(options.title!);
       targets.push(options.placeHolder!);
       return items.find((item) => item.action === action);
     }) as unknown as typeof picker;
     try {
-      await vscode.commands.executeCommand("cursorForgery.reviewTurn.en", turn);
+      await vscode.commands.executeCommand("cursorForgery.reviewTurn.en");
       const first = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-      assert.ok(first instanceof vscode.TabInputTextDiff && first.modified.toString() === sampleUri.toString());
+      assert.ok(first instanceof vscode.TabInputText && first.uri.toString() === sampleUri.toString());
       await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
       const second = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
-      assert.ok(second instanceof vscode.TabInputTextDiff && second.modified.toString() === secondUri.toString());
+      assert.ok(second instanceof vscode.TabInputText && second.uri.toString() === secondUri.toString());
       await vscode.commands.executeCommand("cursorForgery.switchLanguage");
       assert.strictEqual(vscode.workspace.getConfiguration("agentTrail").get("language"), "zh-CN");
       action = "reject";
@@ -1281,6 +1299,46 @@ suite("AgentTrail extension", function () {
       await vscode.workspace.getConfiguration("agentTrail").update("language", "en", true);
       timeline.dispose();
     }
+  });
+
+  test("explains each patch independently as hunks are reviewed, edited and reset", async function () {
+    this.timeout(15_000);
+    const store = new MemoryBaselineStore();
+    const session = new ReviewSession(store, new DiffService(store));
+    const provider = new BaselineContentProvider(store);
+    const commands = new HunkCommands(store, session.diffs, session, provider);
+    const statuses = () => session.agentSessions.getSessions().flatMap((s) => s.events)
+      .filter((event) => event.type === "file-modified")
+      .map((event) => session.agentSessions.getFileReview(event));
+    try {
+      await session.start();
+      await codexWrite(sampleUri, "ALPHA\nbeta\ngamma\n", session);
+      await codexWrite(sampleUri, "ALPHA\nbeta\nGAMMA\n", session);
+      await waitForWatcher();
+      assert.deepStrictEqual(statuses(), ["pending", "pending"]);
+      const hunks = session.diffs.get(sampleUri)!.hunks;
+      await commands.acceptHunk(sampleUri.toString(), hunks[0].id);
+      assert.deepStrictEqual(statuses(), ["reviewed", "pending"]);
+      await commands.rejectHunk(sampleUri.toString(), hunks[1].id);
+      assert.deepStrictEqual(statuses(), ["reviewed", "reviewed"]);
+
+      await codexWrite(secondUri, SECOND_MODIFIED, session);
+      await waitForWatcher();
+      const document = await vscode.workspace.openTextDocument(secondUri);
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(secondUri, document.positionAt(0), "user\n");
+      await vscode.workspace.applyEdit(edit);
+      await waitForUserBaseline();
+      assert.deepStrictEqual(statuses(), ["reviewed", "reviewed", "editor-baseline"]);
+
+      await document.save();
+      await waitForWatcher();
+      await codexWrite(secondUri, "user\nupdated\n", session);
+      await waitForWatcher();
+      assert.strictEqual(statuses().pop(), "pending");
+      await session.start();
+      assert.deepStrictEqual(statuses(), ["reviewed", "reviewed", "editor-baseline", "reset"]);
+    } finally { provider.dispose(); session.dispose(); }
   });
 
   test("opens a native diff with baseline and current documents", async () => {

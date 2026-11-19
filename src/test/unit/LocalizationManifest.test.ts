@@ -21,7 +21,7 @@ suite("Localization manifest", () => {
     const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).contributes;
     const labels = readMessages("package.nls.json");
     assert.strictEqual(manifest.configuration.properties["agentTrail.language"].default, "zh-CN");
-    assert.strictEqual(labels["view.changes"], "智能体变更");
+    assert.strictEqual(labels["view.changes"], "Agent 变更");
     const keys = [...readFileSync(path.join(root, "package.json"), "utf8").matchAll(/%([^%"]+)%/g)].map((match) => match[1]);
     assert.deepStrictEqual([...new Set(keys)].sort(), Object.keys(labels).sort());
     const palette = manifest.menus.commandPalette as { command: string; when: string }[];

@@ -48,20 +48,28 @@ suite("Codex hook attribution", () => {
         tool_response: "Success. Updated the following files:\nM a.txt\n" }), files: [{ path: patch.path, kind: "M", content }] });
     }
     assert.deepStrictEqual(confirmed, [patch]);
+    const rows = manager.getSessions()[0].events.filter((event) => event.type === "file-modified");
+    assert.deepStrictEqual(rows.map((row) => manager.getFileReview(row)), ["snapshot-mismatch", "checking"]);
     manager.dispose();
   });
 
-  test("only accepts supported Codex tool hooks within the workspace", () => {
+  test("accepts named Codex tools with arbitrary inputs only for the workspace", () => {
     assert.strictEqual(normalizeHook({ hook_event_name: "PreToolUse", cwd: root }, root), undefined);
     for (const overrides of [
-      { cwd: `${root}-other` }, { tool_name: "Read" }, { hook_event_name: "UserPromptSubmit" },
-      { tool_use_id: "" }, { tool_input: { command: "npm test", workdir: path.dirname(root) } },
+      { cwd: `${root}-other` }, { tool_name: "" }, { hook_event_name: "UserPromptSubmit" },
+      { tool_use_id: "" },
     ]) {
       assert.strictEqual(normalizeHook({
         hook_event_name: "PreToolUse", session_id: "s", tool_use_id: "c", cwd: root,
         tool_name: "Bash", tool_input: { command: "npm test" }, ...overrides,
       }, root), undefined);
     }
+    assert.strictEqual(hook("PreToolUse", { cwd: path.dirname(root), tool_input: { workdir: root } }).cwd, root);
+    assert.strictEqual(hook("PreToolUse", { tool_input: { workdir: path.dirname(root) } }).sessionCwd, root);
+    const mcp = hook("PreToolUse", { tool_name: "mcp__fs__write", tool_input: { contents: "private contents" } });
+    assert.strictEqual(mcp.tool, "mcp__fs__write");
+    assert.ok(!JSON.stringify(mcp).includes("private contents"));
+    assert.strictEqual(isHookEvent({ ...mcp, observed: [{ path: "/outside.txt", kind: "M" }] }), false);
     assert.strictEqual(isHookEvent({ ...hook("PreToolUse"), timestamp: NaN }), false);
     assert.strictEqual(isHookEvent({ ...hook("PreToolUse"), files: [{ path: "/outside.txt", kind: "M" }] }), false);
   });
@@ -215,7 +223,7 @@ suite("Codex hook attribution", () => {
     manager.dispose();
   });
 
-  test("emits successful patch file events once and never infers shell side effects", () => {
+  test("emits reported paths once and never invents shell side effects from stdout", () => {
     const manager = new SessionManager(new EventStore(), () => 100);
     const collector = new CodexEventCollector(manager);
     collector.startRecording(100);
@@ -285,6 +293,39 @@ suite("Codex hook installation and local relay", () => {
       [{ path: filename, kind: "D", before: "delete\n", after: null }]);
   });
 
+  test("relays per-file reasons without relaxing patch verification and supports earlier hooks", async () => {
+    const manager = new SessionManager(new EventStore());
+    const collector = new CodexEventCollector(manager);
+    collector.startRecording(0);
+    try {
+      await fs.writeFile(path.join(workspace, "crlf.txt"), "x\r\n");
+      await fs.writeFile(path.join(workspace, "ambiguous.txt"), "x\nx\n");
+      await fs.writeFile(path.join(workspace, "old.txt"), "x\n");
+      const files = ["crlf.txt", "ambiguous.txt", "missing.txt", "old.txt"];
+      const command = ["*** Begin Patch", ...files.flatMap((name) => [
+        "*** Update File: " + name, ...(name === "old.txt" ? ["*** Move to: new.txt"] : []), "@@", "-x", "+X",
+      ]), "*** End Patch"].join("\n");
+      const payload = { session_id: "s", turn_id: "t", cwd: workspace, tool_name: "apply_patch", tool_input: { command } };
+      for (const id of ["new-hook", "old-hook"]) {
+        const requested = await captureHook({ ...payload, tool_use_id: id, hook_event_name: "PreToolUse" }, workspace);
+        assert.ok(requested && isHookEvent(requested));
+        assert.ok(!requested.patches.some((patch) => patch.path.endsWith("crlf.txt")));
+        assert.strictEqual(isHookEvent({ ...requested, reviewNotes: [{ path: "/outside", reason: "crlf" }] }), false);
+        collector.accept(id === "new-hook" ? requested : { ...requested, reviewNotes: undefined });
+        const result = normalizeHook({ ...payload, tool_use_id: id, hook_event_name: "PostToolUse",
+          tool_response: "Success. Updated the following files:\nM crlf.txt\nM ambiguous.txt\nM missing.txt\nD old.txt\nA new.txt\n",
+        }, workspace);
+        assert.ok(result);
+        collector.accept({ ...result, files: result.files.map((f) => ({ ...f, content: f.kind === "D" ? null : "X\n" })) });
+      }
+      const reasons = manager.getSessions()[0].events.flatMap((event) => "uri" in event.payload ? [manager.getFileReview(event)] : []);
+      assert.deepStrictEqual(reasons, [
+        "crlf", "unverified-patch", "missing-before", "rename", "rename",
+        "unverified-patch", "unverified-patch", "unverified-patch", "deleted", "added",
+      ]);
+    } finally { manager.dispose(); }
+  });
+
   test("preserves custom hooks, backs up changes and installs idempotently", async () => {
     await fs.mkdir(codexHome);
     const original = { description: "existing settings", hooks: {
@@ -298,7 +339,10 @@ suite("Codex hook installation and local relay", () => {
     const parsed: unknown = JSON.parse(installed);
     assert.ok(isObject(parsed) && isObject(parsed.hooks) && Array.isArray(parsed.hooks.PreToolUse));
     assert.deepStrictEqual(parsed.hooks.PreToolUse[0], original.hooks.PreToolUse[0]);
-    assert.deepStrictEqual(parsed.hooks.Stop, original.hooks.Stop);
+    assert.ok(Array.isArray(parsed.hooks.Stop));
+    assert.deepStrictEqual(parsed.hooks.Stop[0], original.hooks.Stop[0]);
+    assert.strictEqual(parsed.hooks.Stop.length, 2);
+    assert.ok(!("matcher" in parsed.hooks.PreToolUse[1]));
     await installCodexHooks(storage, script, process.execPath, codexHome);
     assert.strictEqual(await fs.readFile(config, "utf8"), installed);
     const backups = (await fs.readdir(path.dirname(config))).filter((name) => name.includes("backup"));
@@ -307,7 +351,7 @@ suite("Codex hook installation and local relay", () => {
     await assert.rejects(fs.access(path.join(workspace, ".codex")), { code: "ENOENT" });
   });
 
-  test("migrates per-project handlers to three shared hooks and reconnects idempotently", async () => {
+  test("migrates per-project handlers to shared hooks and reconnects idempotently", async () => {
     await fs.mkdir(codexHome);
     const custom = { type: "command", command: "custom-script", statusMessage: "My custom hook" };
     const original = { hooks: Object.fromEntries(["PreToolUse", "PostToolUse", "SessionEnd"].map((event) => [event, [
@@ -455,6 +499,55 @@ suite("Codex hook installation and local relay", () => {
     } finally {
       reader.dispose();
       otherReader.dispose();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  });
+
+  test("recovers shell writes and renames when a turn is interrupted before PostToolUse", async function () {
+    this.timeout(10_000);
+    if (process.platform === "win32") { this.skip(); }
+    const received: CodexHookEvent[] = [];
+    const errors: unknown[] = [];
+    const reader = new CodexEventReader(storage, workspace, (event) => received.push(event), (error) => errors.push(error));
+    const command = hookCommand(process.execPath, script, storage);
+    const emit = (phase: string, call = "c") => new Promise<void>((resolve, reject) => {
+      const child = exec(command, (error) => error ? reject(error) : resolve());
+      child.stdin?.end(JSON.stringify({ hook_event_name: phase, session_id: "interrupt", turn_id: "t", tool_use_id: call,
+        cwd: workspace, tool_name: "Bash", tool_input: { command: "run generator" } }));
+    });
+    try {
+      await reader.start();
+      await fs.writeFile(path.join(workspace, "old name"), "old content");
+      await fs.mkdir(path.join(workspace, "node_modules"));
+      await fs.symlink(storage, path.join(workspace, "outside"));
+      await emit("UserPromptSubmit");
+      await emit("PreToolUse", "create");
+      await fs.writeFile(path.join(workspace, "temporary"), "appeared");
+      await emit("PostToolUse", "create");
+      await fs.unlink(path.join(workspace, "temporary"));
+      await emit("PreToolUse");
+      await new Promise<void>((resolve, reject) => {
+        exec("mv 'old name' 'new name' && printf generated > .generated && printf excluded > node_modules/dep",
+          { cwd: workspace }, (error) => error ? reject(error) : resolve());
+      });
+      await emit("Interrupt");
+      const deadline = Date.now() + 3000;
+      while (!received.some((event) => event.phase === "turn-end") && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      assert.deepStrictEqual(errors, []);
+      const ending = received.find((event) => event.phase === "turn-end");
+      assert.deepStrictEqual(ending?.observed?.map((file) => file.kind + " " + path.basename(file.path)).sort(),
+        ["A .generated", "A new name", "D old name", "D temporary"]);
+      const manager = new SessionManager(new EventStore());
+      try {
+        const collector = new CodexEventCollector(manager);
+        collector.startRecording(0);
+        received.forEach((event) => collector.accept(event));
+        assert.strictEqual(manager.getSessions()[0].events.filter((event) => event.confidence === "inferred").length, 5);
+      } finally { manager.dispose(); }
+    } finally {
+      reader.dispose();
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
   });

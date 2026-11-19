@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { exec } from "child_process";
+import { exec, spawnSync } from "child_process";
 import { promises as fs } from "fs";
 import { tmpdir } from "os";
 import * as path from "path";
@@ -11,6 +11,7 @@ import { DiffService } from "../../diff/DiffService";
 import { MemoryBaselineStore } from "../../session/MemoryBaselineStore";
 import { ReviewSession } from "../../session/ReviewSession";
 import { AgentEventItem, AgentTurnItem, SessionTimelineProvider } from "../../ui/SessionTimelineProvider";
+import { ChangeTreeProvider, ObservedFileItem } from "../../ui/ChangeTreeProvider";
 import { codexWrite, connectTestCodex } from "./codexFixture";
 
 suite("Codex Timeline", () => {
@@ -86,6 +87,120 @@ suite("Codex Timeline", () => {
         await changeFolders(false);
       }
       await fs.rm(project, { recursive: true, force: true });
+    }
+  });
+
+  test("shows Python byte writes and tool-independent changes in Pending Review through the installed hook", async function () {
+    this.timeout(30_000);
+    if (spawnSync("python3", ["--version"]).error) { this.skip(); }
+    const root = await fs.realpath(vscode.workspace.workspaceFolders![0].uri.fsPath);
+    const folder = await fs.mkdtemp(path.join(root, "codex-writes-"));
+    const existing = path.join(folder, "before.ts");
+    await fs.writeFile(existing, "// header\r\nbefore\r\n");
+    await fs.writeFile(path.join(folder, "deleted.txt"), "old");
+    await fs.writeFile(path.join(folder, "unrelated.txt"), "already dirty");
+    const start = ReviewSession.prototype.start;
+    let active: ReviewSession | undefined;
+    let tree: ChangeTreeProvider | undefined;
+    try {
+      await connectTestCodex();
+      ReviewSession.prototype.start = function (report) {
+        active = this;
+        return start.call(this, report);
+      };
+      await vscode.commands.executeCommand("cursorForgery.resetSession");
+      assert.ok(active);
+      tree = new ChangeTreeProvider(active.diffs);
+      const config = JSON.parse(await fs.readFile(path.join(process.env.CODEX_HOME!, "hooks.json"), "utf8"));
+      const emit = async (phase: string, name = "Bash", id = "python") => {
+        await new Promise<void>((resolve, reject) => {
+          const child = exec(config.hooks[phase][0].hooks[0].command, (error) => error ? reject(error) : resolve());
+          child.stdin?.end(JSON.stringify({ hook_event_name: phase, session_id: "subprocess-test", turn_id: "round",
+            cwd: root, tool_name: name, tool_use_id: id, tool_input: name === "Bash" ? { command: "python3 script.py" } : {},
+            tool_response: { exit_code: 1 } }));
+        });
+      };
+      await emit("UserPromptSubmit");
+      await emit("PreToolUse");
+      const python = spawnSync("python3", ["-c", [
+        "from pathlib import Path", "p = Path('before.ts')", "p.write_bytes(p.read_bytes().replace(b'before', b'after'))",
+        "Path('image.bin').write_bytes(bytes([0, 255]))", "Path('deleted.txt').unlink()", "raise SystemExit(1)",
+      ].join("\n")], { cwd: folder });
+      assert.strictEqual(python.status, 1);
+      await emit("PostToolUse");
+      await emit("PreToolUse", "mcp__format__run", "format");
+      await fs.writeFile(path.join(folder, "formatted.txt"), "normalized");
+      await emit("PostToolUse", "mcp__format__run", "format");
+      await fs.writeFile(path.join(folder, "late.txt"), "after tool return");
+      await emit("Stop");
+      const deadline = Date.now() + 5000;
+      while (active.diffs.getObservationCount() < 5 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const items = tree.getChildren(tree.getChildren()[0]).filter((item) => item instanceof ObservedFileItem) as ObservedFileItem[];
+      assert.deepStrictEqual(items.map((item) => item.label).sort(), ["before.ts", "deleted.txt", "formatted.txt", "image.bin", "late.txt"]);
+      assert.ok(items.every((item) => item.event.confidence === "inferred" && item.event.externalTurnId === "round"));
+      assert.strictEqual(active.diffs.getFileCount(), 0);
+      const events = active.agentSessions.getCurrentSession()!.events.filter((event) => "uri" in event.payload);
+      assert.strictEqual(events.length, 5, "the turn-end sweep must not duplicate completed calls");
+      const row = items.find((item) => item.label === "before.ts")!;
+      await vscode.commands.executeCommand(row.command!.command, ...row.command!.arguments!);
+      const source = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+      assert.ok(source instanceof vscode.TabInputText && source.uri.toString() === row.uri.toString());
+      assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, 1);
+      await vscode.commands.executeCommand("cursorForgery.inspectObservedFile", row.uri.toString(), row.event.id);
+      const diff = vscode.window.tabGroups.all.flatMap((group) => [...group.tabs]).find((tab) =>
+        tab.input instanceof vscode.TabInputTextDiff && tab.input.modified.fsPath === row.uri.fsPath);
+      assert.ok(diff, "Compare should open the baseline diff");
+      for (const [label, leftText, rightText] of [["formatted.txt", "", "normalized"], ["deleted.txt", "old", ""]]) {
+        const item = items.find((file) => file.label === label)!;
+        await vscode.commands.executeCommand("cursorForgery.inspectObservedFile", item.uri.toString(), item.event.id);
+        const tab = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+        assert.ok(tab instanceof vscode.TabInputTextDiff, label);
+        assert.strictEqual((await vscode.workspace.openTextDocument(tab.original)).getText(), leftText);
+        assert.strictEqual((await vscode.workspace.openTextDocument(tab.modified)).getText(), rightText);
+      }
+      const choose = vscode.window.showQuickPick;
+      try {
+        await vscode.commands.executeCommand("cursorForgery.reviewTurn");
+        vscode.window.showQuickPick = (async (items: { action: string }[]) =>
+          items.find((item) => item.action === "mark")) as unknown as typeof choose;
+        await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+        vscode.window.showQuickPick = (async (items: { action: string }[]) =>
+          items.find((item) => item.action === "stop")) as unknown as typeof choose;
+        await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      } finally {
+        vscode.window.showQuickPick = choose;
+      }
+      assert.strictEqual(active.diffs.getObservationCount(), 4);
+      assert.strictEqual(active.agentSessions.getFileReview(row.event), "reviewed");
+      assert.ok(tree.getChildren(tree.getChildren()[1]).some((item) => item instanceof ObservedFileItem &&
+        item.event.id === row.event.id && item.contextValue === "cursorForgery.historyFile"));
+      const added = items.find((item) => item.label === "formatted.txt")!;
+      await vscode.commands.executeCommand("cursorForgery.acceptFile", added.uri, added.event.id);
+      assert.strictEqual(active.diffs.getObservationCount(), 3);
+      assert.strictEqual(active.agentSessions.getFileReview(added.event), "reviewed");
+      const verified = vscode.Uri.joinPath(vscode.workspace.workspaceFolders![0].uri, "staged.txt");
+      await codexWrite(verified, "accepted patch\n");
+      const patchDeadline = Date.now() + 5000;
+      while (!active.diffs.get(verified) && Date.now() < patchDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      const patchEvent = active.agentSessions.getCurrentSession()?.events.find((event) =>
+        "uri" in event.payload && event.payload.uri === verified.toString());
+      assert.ok(active.diffs.get(verified), patchEvent ? active.agentSessions.getFileReview(patchEvent) : "Patch event missing");
+      const beforeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
+      await vscode.commands.executeCommand("cursorForgery.acceptAll");
+      assert.strictEqual(active.diffs.getListedFileCount(), 0);
+      assert.strictEqual(active.diffs.getReviewedFiles().length, 5);
+      assert.strictEqual(vscode.window.tabGroups.activeTabGroup.activeTab?.label, beforeTab?.label);
+      assert.strictEqual(await fs.readFile(verified.fsPath, "utf8"), "accepted patch\n");
+      assert.strictEqual(await fs.readFile(added.uri.fsPath, "utf8"), "normalized");
+      assert.strictEqual(await fs.readFile(existing, "utf8"), "// header\r\nafter\r\n");
+    } finally {
+      ReviewSession.prototype.start = start;
+      tree?.dispose();
+      await fs.rm(folder, { recursive: true, force: true });
     }
   });
 

@@ -3,6 +3,8 @@ import { promises as fs } from "fs";
 import { localize } from "./localize";
 import { HunkCommands } from "./commands/HunkCommands";
 import { TurnReview } from "./commands/TurnReview";
+import { ObservedFileCommands } from "./commands/ObservedFileCommands";
+import { ChangeReviewView } from "./ui/ChangeReviewView";
 import { FileCommands } from "./commands/FileCommands";
 import { DiffService } from "./diff/DiffService";
 import { WorkspaceBaselineStore } from "./session/WorkspaceBaselineStore";
@@ -15,7 +17,7 @@ import {
 } from "./ui/BaselineContentProvider";
 import { HunkCodeLensProvider } from "./ui/HunkCodeLensProvider";
 import { SelectionHoverProvider } from "./ui/SelectionHoverProvider";
-import { ChangeTreeProvider } from "./ui/ChangeTreeProvider";
+import { ChangeTreeProvider, ObservedFileItem } from "./ui/ChangeTreeProvider";
 import { ChangeStatusBar } from "./ui/ChangeStatusBar";
 import { SessionTimelineProvider } from "./ui/SessionTimelineProvider";
 
@@ -30,6 +32,7 @@ export function activate(context: vscode.ExtensionContext): void {
     session,
     baselineProvider,
   );
+  const observedFiles = new ObservedFileCommands(diffs, baselineStore, baselineProvider);
   const turnReview = new TurnReview(session, hunkCommands);
   const codeLensProvider = new HunkCodeLensProvider(diffs);
   const selectionHoverProvider = new SelectionHoverProvider();
@@ -85,7 +88,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const startCodexReaders = async (): Promise<void> => {
     if (!vscode.workspace.isTrusted || !storagePath) { return; }
     pendingReaders = pendingReaders.catch(() => {}).then(async () => {
-      const roots = new Set(await Promise.all((vscode.workspace.workspaceFolders ?? [])
+      const folders = session.codexEvents.getRecordingStatus().recording ? (vscode.workspace.workspaceFolders ?? []) : [];
+      const roots = new Set(await Promise.all(folders
         .filter((folder) => folder.uri.scheme === "file")
         .map((folder) => fs.realpath(folder.uri.fsPath))));
       if (disposed) { return; }
@@ -158,12 +162,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const baselineChangeSubscription = session.onDidAdvanceBaseline((uri) =>
     baselineProvider.refresh(uri),
   );
-  const treeView = vscode.window.createTreeView("cursorForgery.changes", {
-    treeDataProvider: treeProvider,
-    showCollapseAll: true,
-  });
+  const reviewView = new ChangeReviewView(context.extensionUri, treeProvider, session, turnReview);
+  const reviewViewRegistration = vscode.window.registerWebviewViewProvider("cursorForgery.changes", reviewView);
   let previousState: string | undefined;
   let previousHasPending: boolean | undefined;
+  let previousHasListed: boolean | undefined;
   let previousActiveFileHasPending: boolean | undefined;
   const updateReviewUi = (): void => {
     const state = session.getState();
@@ -173,6 +176,11 @@ export function activate(context: vscode.ExtensionContext): void {
       void vscode.commands.executeCommand(
         "setContext", "cursorForgery.sessionState", state,
       );
+    }
+    const hasListed = state === "ready" && diffs.getListedFileCount() > 0;
+    if (hasListed !== previousHasListed) {
+      previousHasListed = hasListed;
+      void vscode.commands.executeCommand("setContext", "cursorForgery.hasListedChanges", hasListed);
     }
     if (hasPending !== previousHasPending) {
       previousHasPending = hasPending;
@@ -189,13 +197,11 @@ export function activate(context: vscode.ExtensionContext): void {
         "setContext", "cursorForgery.activeFileHasPendingChanges", activeFileHasPending,
       );
     }
-    treeView.message = state === "ready" && !hasPending && diffs.hasAgentChanges()
-      ? localize("No pending changes. Session history is available below.", "暂无待审查变更，可在下方查看本次会话的历史记录。")
-      : undefined;
     updateTimelineUi();
   };
   const stateSubscription = session.onDidChangeState((state) => {
     if (state !== "ready") { turnReview.stop(); }
+    void startCodexReaders().catch(reportCodexError);
     updateReviewUi();
   });
   const pendingSubscription = diffs.onDidChange(updateReviewUi);
@@ -203,7 +209,7 @@ export function activate(context: vscode.ExtensionContext): void {
     updateReviewUi,
   );
   const refreshLanguage = (): void => {
-    treeView.title = localize("Agent Changes", "智能体变更");
+    reviewView.refresh();
     timelineView.title = localize("Session Timeline", "会话时间线");
     treeProvider.refresh();
     timelineProvider.refresh();
@@ -235,6 +241,7 @@ export function activate(context: vscode.ExtensionContext): void {
             (_progress, _token) =>
               session.start((message) => _progress.report({ message })),
           );
+      await startCodexReaders();
       if (!automatic) {
         void vscode.window.showInformationMessage(
           localize(`AgentTrail session ${isReset ? "reset" : "started"} with ${result.fileCount} files using a ${result.kind} baseline.`, `审查会话已${isReset ? "重置" : "开始"}，包含 ${result.fileCount} 个文件，使用${result.kind === "git" ? " Git " : "内存"}基线。`),
@@ -287,7 +294,7 @@ export function activate(context: vscode.ExtensionContext): void {
         await vscode.workspace.getConfiguration("agentTrail").update("language", language.value, vscode.ConfigurationTarget.Global);
       }
     }),
-    vscode.commands.registerCommand("cursorForgery.reviewTurn", (item) => turnReview.start(item)),
+    vscode.commands.registerCommand("cursorForgery.reviewTurn", (item) => item?.externalTurnId ? turnReview.start(item) : turnReview.startPending()),
     vscode.commands.registerCommand("cursorForgery.turnReviewActions", () => turnReview.actions()),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("agentTrail.language")) { refreshLanguage(); }
@@ -305,7 +312,9 @@ export function activate(context: vscode.ExtensionContext): void {
     stateSubscription,
     pendingSubscription,
     activeEditorSubscription,
-    treeView,
+    reviewView,
+    reviewViewRegistration,
+    vscode.commands.registerCommand("cursorForgery.collapseChanges", () => reviewView.collapseAll()),
     vscode.workspace.registerTextDocumentContentProvider(
       BASELINE_SCHEME,
       baselineProvider,
@@ -320,6 +329,7 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand("cursorForgery.endAgentSession", async () => {
       await session.endAgentSession();
+      await startCodexReaders();
       updateTimelineUi();
     }),
     vscode.commands.registerCommand("cursorForgery.startSession", () => startSession()),
@@ -347,8 +357,15 @@ export function activate(context: vscode.ExtensionContext): void {
       (target, hunkId, historical) =>
         hunkCommands.openHunk(target, hunkId, historical),
     ),
-    vscode.commands.registerCommand("cursorForgery.acceptFile", (target) =>
-      turnReview.fileDecision(() => fileCommands.acceptFile(target)),
+    vscode.commands.registerCommand("cursorForgery.openObservedFile", (uri: string, eventId: string) =>
+      observedFiles.open(uri, eventId, false)),
+    vscode.commands.registerCommand("cursorForgery.inspectObservedFile", (uri: string, eventId: string) =>
+      observedFiles.open(uri, eventId, true)),
+    vscode.commands.registerCommand("cursorForgery.markObservedReviewed", (item: ObservedFileItem) => {
+      if (item instanceof ObservedFileItem) { return turnReview.markFile(item.uri.toString(), item.event.id); }
+    }),
+    vscode.commands.registerCommand("cursorForgery.acceptFile", (target, eventId?: string) =>
+      turnReview.fileDecision(() => fileCommands.acceptFile(target, eventId)),
     ),
     vscode.commands.registerCommand("cursorForgery.rejectFile", (target) =>
       turnReview.fileDecision(() => fileCommands.rejectFile(target)),

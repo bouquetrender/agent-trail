@@ -1,0 +1,27 @@
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 3px 8px 8px; font: var(--vscode-font-size)/1.45 var(--vscode-font-family); color: var(--vscode-sideBar-foreground, var(--vscode-foreground)); background: var(--vscode-sideBar-background); }
+button { font: inherit; color: inherit; cursor: pointer; border: 1px solid transparent; border-radius: 3px; background: transparent; }
+button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+button:hover { background: var(--vscode-toolbar-hoverBackground); }
+.row, .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.row { min-height: 27px; padding: 2px 0; }
+.heading { position: sticky; top: 0; background: var(--vscode-sideBar-background); z-index: 1; }
+.section .name { font-weight: 600; }
+.name { max-width: 100%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 1px 3px; text-align: left; }
+.meta, .muted { color: var(--vscode-descriptionForeground); font-size: .91em; }
+.file, .hunk { padding-left: 10px; border-left: 1px solid var(--vscode-tree-indentGuidesStroke, transparent); margin-left: 4px; }
+.hunk { margin-left: 18px; }
+.file:hover, .hunk:hover { background: var(--vscode-list-hoverBackground); }
+.current { border-left: 2px solid var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground); }
+.identity { display: flex; align-items: center; min-width: 72px; max-width: 100%; flex: 1 1 95px; gap: 2px; }
+.identity .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 2; }
+.disclose { flex: 0 0 18px; padding: 0; }
+.action { padding: 1px 6px; font-size: .92em; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border-color: var(--vscode-button-border, transparent); }
+.action:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.primary:hover { background: var(--vscode-button-hoverBackground); }
+.review { padding: 5px 6px 7px; border-left: 2px solid var(--vscode-focusBorder); background: var(--vscode-list-inactiveSelectionBackground); }
+.review .filename { display: block; overflow-wrap: anywhere; margin: 1px 0 4px; }
+.section .action { margin-left: 3px; }
+.empty { padding: 6px 0; }

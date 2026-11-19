@@ -1,17 +1,22 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { localize } from "../localize";
+import type { AgentFileEvent } from "../session/AgentSession";
 import type { DiffService } from "../diff/DiffService";
 import type { AgentFileChangeKind, DiffHunk, FileDiff } from "../model";
 
 export class CurrentTurnItem extends vscode.TreeItem {
-  constructor(fileCount = 0, hunkCount = 0) {
+  constructor(fileCount = 0, hunkCount = 0, observed = 0) {
     super(localize("Pending Review", "待审查"), vscode.TreeItemCollapsibleState.Expanded);
     this.id = "pending";
     this.description = localize(
       `${fileCount} file${fileCount === 1 ? "" : "s"} · ${hunkCount} change${hunkCount === 1 ? "" : "s"}`,
       `${fileCount} 个文件 · ${hunkCount} 处变更`,
     );
+    if (observed) {
+      this.description = localize(`${fileCount} files · ${hunkCount} hunks · ${observed} file-level`,
+        `${fileCount} 个文件 · ${hunkCount} 个变更块 · ${observed} 项文件级审查`);
+    }
   }
 }
 
@@ -74,6 +79,28 @@ export class FileChangeItem extends vscode.TreeItem {
   }
 }
 
+export class ObservedFileItem extends vscode.TreeItem {
+  readonly contextValue: string;
+
+  constructor(readonly uri: vscode.Uri, readonly event: AgentFileEvent, directory: string, reviewed = false) {
+    super(path.basename(uri.fsPath), vscode.TreeItemCollapsibleState.None);
+    this.id = (reviewed ? "reviewed:" : "observed:") + uri.toString();
+    this.contextValue = reviewed ? "cursorForgery.historyFile" : "cursorForgery.observedFile";
+    this.resourceUri = uri;
+    this.iconPath = vscode.ThemeIcon.File;
+    const kind = event.type === "file-created" ? localize("Added", "新增") :
+      event.type === "file-deleted" ? localize("Deleted", "删除") : localize("Modified", "修改");
+    const source = event.confidence === "reported" ? localize("Reported by Codex", "Codex 已上报") :
+      localize("Observed during Codex activity", "Codex 执行期间观察到");
+    this.description = [kind, reviewed ? localize("Reviewed", "已审查") : "", directory].filter(Boolean).join(" · ");
+    this.tooltip = [uri.fsPath, source, reviewed ? localize("Reviewed", "已审查") : localize(
+      "Open the current file. Compare shows the review baseline and can include concurrent writes.",
+      "点击文件名打开源码。「对比」展示与审查基线的差异，可能包含同期其他写入。",
+    )].join("\n");
+    this.command = { command: "cursorForgery.openObservedFile", title: localize("Open file", "打开文件"), arguments: [uri.toString(), event.id] };
+  }
+}
+
 export class HunkChangeItem extends vscode.TreeItem {
   readonly contextValue: string;
 
@@ -106,6 +133,7 @@ export class HunkChangeItem extends vscode.TreeItem {
 }
 
 type ChangeTreeItem =
+  | ObservedFileItem
   | CurrentTurnItem
   | AllAgentChangesItem
   | FileChangeItem
@@ -132,24 +160,40 @@ export class ChangeTreeProvider
   getChildren(element?: ChangeTreeItem): ChangeTreeItem[] {
     if (!element) {
       return this.diffs.hasAgentChanges()
-        ? [new CurrentTurnItem(this.diffs.getFileCount(), this.diffs.getHunkCount()), new AllAgentChangesItem()]
+        ? [new CurrentTurnItem(this.diffs.getListedFileCount(), this.diffs.getHunkCount(), this.diffs.getObservationCount()), new AllAgentChangesItem()]
         : [];
     }
 
     if (element instanceof CurrentTurnItem) {
       const files = this.diffs.getAll();
-      return files.map((fileDiff) => {
+      const observed = this.diffs.getObservations().map((event) => ({ uri: event.payload.uri, event }));
+      const siblings = new Map<string, { uri: string }[]>();
+      for (const file of [...files, ...observed]) {
+        const name = path.basename(vscode.Uri.parse(file.uri).fsPath);
+        const group = siblings.get(name);
+        if (group) { group.push(file); } else { siblings.set(name, [file]); }
+      }
+      const directory = (uri: vscode.Uri) => distinguishingDirectory(uri, siblings.get(path.basename(uri.fsPath)) ?? []);
+      const pending = files.map((fileDiff) => {
         const uri = vscode.Uri.parse(fileDiff.uri);
-        return new FileChangeItem(uri, fileDiff, true, "modified", distinguishingDirectory(uri, files));
+        return new FileChangeItem(uri, fileDiff, true, "modified", directory(uri));
       });
+      return [...pending, ...observed.map((file) => {
+        const uri = vscode.Uri.parse(file.uri);
+        return new ObservedFileItem(uri, file.event, directory(uri));
+      })].sort((a, b) => a.uri.fsPath.localeCompare(b.uri.fsPath));
     }
 
     if (element instanceof AllAgentChangesItem) {
       const files = this.diffs.getAllAgentChanges();
-      return files.map((fileChange) => {
+      const history = files.map((fileChange) => {
         const uri = vscode.Uri.parse(fileChange.uri);
         return new FileChangeItem(uri, fileChange, false, fileChange.kind, distinguishingDirectory(uri, files));
       });
+      return [...history, ...this.diffs.getReviewedFiles().map((event) => {
+        const uri = vscode.Uri.parse(event.payload.uri);
+        return new ObservedFileItem(uri, event, vscode.workspace.asRelativePath(uri), true);
+      })];
     }
 
     if (element instanceof FileChangeItem) {
@@ -177,7 +221,7 @@ function formatHunkLabel(hunk: DiffHunk): string {
   return `${range}${deleted ? localize(" (deleted)", "（原行，已删除）") : ""} · +${hunk.newLineCount} −${hunk.oldLineCount}`;
 }
 
-function distinguishingDirectory(uri: vscode.Uri, files: readonly FileDiff[]): string {
+function distinguishingDirectory(uri: vscode.Uri, files: readonly { uri: string }[]): string {
   const name = path.basename(uri.fsPath);
   const others = files.filter((file) => file.uri !== uri.toString())
     .map((file) => vscode.Uri.parse(file.uri))

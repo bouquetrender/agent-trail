@@ -23,6 +23,10 @@ export class BaselineContentProvider
     return virtual;
   }
 
+  emptyUri(source: vscode.Uri): vscode.Uri {
+    return vscode.Uri.from({ scheme: BASELINE_SCHEME, path: source.path, query: "empty" });
+  }
+
   async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
     const source = this.sources.get(uri.toString());
     return source ? ((await this.baselineStore.get(source)) ?? "") : "";

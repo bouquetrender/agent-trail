@@ -77,6 +77,11 @@ suite("Review localization", () => {
         const fileItem = new AgentEventItem(fileEvent);
         assert.strictEqual(fileItem.label, `${new Date(fileEvent.timestamp).toLocaleTimeString()} · ${chinese ? "文件修改" : "file-modified"}`);
         assert.ok(String(fileItem.tooltip).includes(chinese ? "来源: 文件系统" : "Source: filesystem"));
+        const reason = new AgentEventItem(fileEvent, "unverified-patch");
+        assert.ok(String(reason.label).endsWith("source.ts"));
+        const expected = chinese ? "文件级审查 · 无法精确还原补丁" : "File-level review · could not reconstruct the patch exactly";
+        assert.ok(String(reason.description).startsWith(expected));
+        assert.ok(String(reason.tooltip).includes(expected));
         const turn = new AgentTurnItem(event.sessionId, "turn-1", [event], 1, true);
         assert.strictEqual(turn.label, `${new Date(event.timestamp).toLocaleTimeString()} · ${chinese ? "第 1 轮" : "Turn 1"}`);
         assert.strictEqual(turn.description, chinese ? "0 个文件 · 0 次调用 · 0 次失败" : "0 files · 0 calls · 0 failed");

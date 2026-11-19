@@ -1,5 +1,11 @@
 export type AgentEventConfidence = "observed" | "reported" | "inferred";
 
+export type FileReviewStatus =
+  | "observed-write" | "checking" | "pending" | "reviewed" | "added" | "deleted" | "no-change"
+  | "unverified-patch" | "missing-snapshot" | "snapshot-mismatch" | "no-baseline"
+  | "crlf" | "rename" | "missing-before"
+  | "unsaved" | "unavailable" | "content-changed" | "editor-baseline" | "superseded" | "reset";
+
 export type AgentEventData =
   | {
       readonly type: "tool-call";
@@ -23,7 +29,7 @@ export type AgentEventData =
     }
   | {
       readonly type: "file-created" | "file-modified" | "file-deleted";
-      readonly payload: { readonly uri: string };
+      readonly payload: { readonly uri: string; readonly review?: FileReviewStatus };
     }
   | {
       readonly type: "command-start";
@@ -56,6 +62,8 @@ export type AgentEvent = AgentEventData & {
   readonly externalCallId?: string;
   readonly externalTurnId?: string;
 };
+
+export type AgentFileEvent = Extract<AgentEvent, { type: "file-created" | "file-modified" | "file-deleted" }>;
 
 export type AgentEventInput = Exclude<
   AgentEventData,

@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import type { AgentFileChange, FileDiff } from "../model";
+import type { AgentEvent, AgentFileEvent } from "../session/AgentSession";
 import type { BaselineStore } from "../session/BaselineStore";
 import { AgentChangeHistory } from "./AgentChangeHistory";
 import { computeHunks } from "./computeHunks";
@@ -7,6 +8,8 @@ import { readTextFile } from "../session/readTextFile";
 
 export class DiffService implements vscode.Disposable {
   private readonly fileDiffs = new Map<string, FileDiff>();
+  private readonly observations = new Map<string, AgentFileEvent>();
+  private readonly reviewedFiles = new Map<string, AgentFileEvent>();
   private readonly history = new AgentChangeHistory();
   private hunkCount = 0;
   private generation = 0;
@@ -31,6 +34,52 @@ export class DiffService implements vscode.Disposable {
     return this.history.getAll();
   }
 
+  recordObservation(event: AgentEvent): void {
+    if (event.type !== "file-created" && event.type !== "file-modified" && event.type !== "file-deleted") { return; }
+    const previous = this.observations.get(event.payload.uri);
+    if (previous && previous.timestamp > event.timestamp) { return; }
+    this.observations.set(event.payload.uri, event);
+    this.changeEmitter.fire();
+  }
+
+  getObservationCount(): number {
+    return this.observations.size;
+  }
+
+  getObservation(uri: string, eventId: string): AgentFileEvent | undefined {
+    const pending = this.observations.get(uri);
+    return pending?.id === eventId ? pending : this.reviewedFiles.get(uri);
+  }
+
+  getReviewedFiles(): readonly AgentFileEvent[] {
+    return [...this.reviewedFiles.values()];
+  }
+
+  getPendingObservation(uri: string): AgentFileEvent | undefined {
+    return this.observations.get(uri);
+  }
+
+  getObservations(): readonly AgentFileEvent[] {
+    return [...this.observations.values()];
+  }
+
+  dismissObservation(uri: string, eventId: string): boolean {
+    const event = this.observations.get(uri);
+    if (!event || event.id !== eventId) { return false; }
+    this.reviewedFiles.set(uri, event);
+    this.observations.delete(uri);
+    this.changeEmitter.fire();
+    return true;
+  }
+
+  getListedFileCount(): number {
+    let count = this.observations.size;
+    for (const key of this.fileDiffs.keys()) {
+      if (!this.observations.has(key)) { count++; }
+    }
+    return count;
+  }
+
   getHunkCount(): number {
     return this.hunkCount;
   }
@@ -40,7 +89,7 @@ export class DiffService implements vscode.Disposable {
   }
 
   hasAgentChanges(): boolean {
-    return this.history.hasChanges();
+    return this.observations.size > 0 || this.reviewedFiles.size > 0 || this.history.hasChanges();
   }
 
   recordWholeFileChange(uri: vscode.Uri, kind: "added" | "deleted"): void {
@@ -80,7 +129,9 @@ export class DiffService implements vscode.Disposable {
     return hunks;
   }
 
-  async recompute(uri: vscode.Uri, expectedContent?: string): Promise<void> {
+  async recompute(uri: vscode.Uri, expectedContent?: string): Promise<
+    "pending" | "no-change" | "content-changed" | "unavailable" | "no-baseline" | undefined
+  > {
     const generation = this.generation;
     const key = uri.toString();
     const revision = (this.revisions.get(key) ?? 0) + 1;
@@ -88,8 +139,10 @@ export class DiffService implements vscode.Disposable {
     const isCurrent = () => generation === this.generation && this.revisions.get(key) === revision;
     try {
       const baseline = await this.baselineStore.get(uri);
-      if (baseline === undefined || !isCurrent()) {
-        return;
+      if (!isCurrent()) { return; }
+      if (baseline === undefined) {
+        this.removePending(uri);
+        return "no-baseline";
       }
       const document = await vscode.workspace.openTextDocument(uri);
       const diskContent = expectedContent !== undefined && !document.isDirty ? await readTextFile(uri) : undefined;
@@ -99,7 +152,7 @@ export class DiffService implements vscode.Disposable {
       if (expectedContent !== undefined &&
           ((!document.isDirty && diskContent !== expectedContent) || document.getText() !== expectedContent)) {
         this.removePending(uri);
-        return;
+        return !document.isDirty && diskContent === undefined ? "unavailable" : "content-changed";
       }
       const hunks = computeHunks(uri.toString(), baseline, document.getText());
       if (hunks.length === 0) {
@@ -109,15 +162,17 @@ export class DiffService implements vscode.Disposable {
         this.updateFileDiff(uri.toString(), fileDiff);
         this.history.record(fileDiff);
       }
+      this.changeEmitter.fire();
+      return hunks.length ? "pending" : "no-change";
     } catch {
       if (!isCurrent()) {
         return;
       }
       // Lifecycle history is recorded before unreadable files leave the reviewable set.
       this.updateFileDiff(uri.toString(), undefined);
+      this.changeEmitter.fire();
+      return "unavailable";
     }
-
-    this.changeEmitter.fire();
   }
 
   async recomputeAll(): Promise<void> {
@@ -127,10 +182,12 @@ export class DiffService implements vscode.Disposable {
   clear(): void {
     this.generation++;
     this.revisions.clear();
-    if (this.fileDiffs.size === 0 && !this.history.hasChanges()) {
+    if (this.fileDiffs.size === 0 && !this.hasAgentChanges()) {
       return;
     }
     this.fileDiffs.clear();
+    this.observations.clear();
+    this.reviewedFiles.clear();
     this.hunkCount = 0;
     this.history.clear();
     this.changeEmitter.fire();

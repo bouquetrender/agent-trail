@@ -29,7 +29,7 @@ export class HunkCommands {
       return;
     }
 
-    await this.baselineStore.set(uri, mergeAcceptedHunk(baseline, hunk));
+    await this.session.acceptBaseline(uri, mergeAcceptedHunk(baseline, hunk));
     this.baselineProvider.refresh(uri);
     await this.session.recompute(uri);
     return hunk;
@@ -213,7 +213,7 @@ export class HunkCommands {
 
   private showNoHunkMessage(): void {
     void vscode.window.showInformationMessage(
-      localize("Select a hunk in AGENT CHANGES, or place the cursor in a file with one hunk.", "请在“智能体变更”中选择一处变更，或将光标放入仅有一处变更的文件。"),
+      localize("Select a hunk in AGENT CHANGES, or place the cursor in a file with one hunk.", "请在“Agent 变更”中选择一处变更，或将光标放入仅有一处变更的文件。"),
     );
   }
 }

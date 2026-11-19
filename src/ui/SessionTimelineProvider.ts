@@ -1,6 +1,7 @@
+import * as path from "path";
 import * as vscode from "vscode";
 import { localize } from "../localize";
-import type { AgentEvent, AgentSession } from "../session/AgentSession";
+import type { AgentEvent, AgentSession, FileReviewStatus } from "../session/AgentSession";
 import type { SessionManager } from "../session/SessionManager";
 
 const eventLabels: Record<AgentEvent["type"], string> = {
@@ -12,6 +13,29 @@ const eventLabels: Record<AgentEvent["type"], string> = {
   "file-deleted": "文件删除",
   "command-start": "命令开始",
   "command-end": "命令结束",
+};
+
+const reviewLabels: Record<FileReviewStatus, readonly [string, string]> = {
+  "observed-write": ["Observed during Codex activity · writer unverified", "Codex 执行期间发生写入 · 来源待确认"],
+  checking: ["Checking current contents", "正在核对当前文件"],
+  pending: ["Pending review", "可审查"],
+  reviewed: ["Reviewed", "已审查"],
+  added: ["File-level review · added file", "文件级审查 · 新增文件"],
+  deleted: ["File-level review · deleted file", "文件级审查 · 删除文件"],
+  rename: ["File-level review · renamed file", "文件级审查 · 文件重命名"],
+  crlf: ["File-level review · CRLF patches are unsupported", "文件级审查 · 暂不支持 CRLF 补丁"],
+  "missing-before": ["File-level review · no pre-edit text snapshot", "文件级审查 · 缺少修改前的文本快照"],
+  "missing-snapshot": ["File-level review · no post-edit text snapshot", "文件级审查 · 缺少修改后的文本快照"],
+  "unverified-patch": ["File-level review · could not reconstruct the patch exactly", "文件级审查 · 无法精确还原补丁"],
+  "snapshot-mismatch": ["File-level review · file differs from patch result", "文件级审查 · 文件内容与补丁结果不一致"],
+  "no-baseline": ["File-level review · file has no review baseline", "文件级审查 · 文件没有审查基线"],
+  "no-change": ["No pending difference from this patch", "此补丁未留下待审差异"],
+  unsaved: ["File-level review · document has unsaved edits", "文件级审查 · 文件有未保存的编辑"],
+  unavailable: ["Cannot verify the current file contents", "无法核对当前文件内容"],
+  "content-changed": ["Invalidated · file contents changed", "已失效 · 文件内容已变化"],
+  "editor-baseline": ["Invalidated · an editor change advanced the baseline", "已失效 · 编辑后的内容已成为新基线"],
+  superseded: ["Superseded by a later file change", "已被后续文件变更取代"],
+  reset: ["Previous review baseline has ended", "原审查基线已结束"],
 };
 
 const confidenceLabels: Record<AgentEvent["confidence"], string> = {
@@ -72,7 +96,7 @@ export class AgentTurnItem extends vscode.TreeItem {
 }
 
 export class AgentEventItem extends vscode.TreeItem {
-  constructor(readonly event: AgentEvent) {
+  constructor(readonly event: AgentEvent, review = "review" in event.payload ? event.payload.review : undefined) {
     const time = new Date(event.timestamp).toLocaleTimeString();
     super(`${time} · ${localize(event.type, eventLabels[event.type])}`, vscode.TreeItemCollapsibleState.None);
     this.id = event.id;
@@ -132,6 +156,12 @@ export class AgentEventItem extends vscode.TreeItem {
         ? `${localize("Summary", "摘要")}: ${event.payload.summary}`
         : `${localize("File", "文件")}: ${event.payload.uri}`;
     this.tooltip = `${new Date(event.timestamp).toISOString()}\n${provenance}\n${payloadDetail}`;
+    if (review && "uri" in event.payload) {
+      const reason = localize(...reviewLabels[review]);
+      this.label += " · " + path.basename(vscode.Uri.parse(event.payload.uri).fsPath);
+      this.description = `${reason} · ${detail}`;
+      this.tooltip += `\n${localize("Review status", "审查状态")}: ${reason}`;
+    }
     if (event.source === "filesystem") {
       this.tooltip += `\n${localize("A filesystem change was observed; the actor is unknown.", "已观察到文件系统变化，执行者未知。")}`;
     }
@@ -239,7 +269,7 @@ export class SessionTimelineProvider
         : undefined;
       return events.filter((event) => !failedEventIds || failedEventIds.has(event.id))
         .sort((a, b) => b.timestamp - a.timestamp)
-        .map((event) => new AgentEventItem(event));
+        .map((event) => new AgentEventItem(event, this.sessions.getFileReview(event)));
     }
     return [];
   }

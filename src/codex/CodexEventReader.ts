@@ -45,7 +45,8 @@ export class CodexEventReader {
       const filename = path.join(this.inbox, name);
       try {
         const value: unknown = JSON.parse(await fs.readFile(filename, "utf8"));
-        if (!isHookEvent(value) || value.workspace !== this.workspace || !isWithin(this.workspace, value.cwd)) {
+        if (!isHookEvent(value) || value.workspace !== this.workspace ||
+            (!isWithin(this.workspace, value.cwd) && !(value.sessionCwd && isWithin(this.workspace, value.sessionCwd)))) {
           throw new Error(`Invalid Codex event: ${name}`);
         }
         entries.push({ filename, event: value });
@@ -56,7 +57,7 @@ export class CodexEventReader {
         });
       }
     }
-    const order = { requested: 0, completed: 1, "session-end": 2 };
+    const order = { "turn-start": -1, requested: 0, completed: 1, "turn-end": 2, "session-end": 3 };
     entries.sort((a, b) => a.event.timestamp - b.event.timestamp || order[a.event.phase] - order[b.event.phase]);
     for (const entry of entries) {
       if (!this.disposed) { this.receive(entry.event); }
