@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { localize } from "../localize";
 import type { DiffService } from "../diff/DiffService";
+import type { DiffHunk } from "../model";
 import { mergeAcceptedHunk } from "../diff/computeHunks";
 import type { BaselineStore } from "../session/BaselineStore";
 import type { ReviewSession } from "../session/ReviewSession";
@@ -14,37 +15,40 @@ export class HunkCommands {
     private readonly baselineProvider: BaselineContentProvider,
   ) {}
 
-  async acceptHunk(target?: HunkCommandTarget | string, hunkId?: string): Promise<void> {
+  async acceptHunk(target?: HunkCommandTarget | string, hunkId?: string, allowed?: (hunk: DiffHunk) => boolean): Promise<DiffHunk | undefined> {
     const resolved = this.resolveHunk(target, hunkId);
     if (!resolved) {
-      return this.showNoHunkMessage();
+      this.showNoHunkMessage();
+      return;
     }
     const { uri } = resolved;
     await this.session.recompute(uri);
-    const hunk = this.diffs.getHunk(uri, resolved.hunk.id);
     const baseline = await this.baselineStore.get(uri);
-    if (!hunk || baseline === undefined) {
+    const hunk = this.diffs.getHunk(uri, resolved.hunk.id);
+    if (!hunk || baseline === undefined || (allowed && !allowed(hunk))) {
       return;
     }
 
     await this.baselineStore.set(uri, mergeAcceptedHunk(baseline, hunk));
     this.baselineProvider.refresh(uri);
     await this.session.recompute(uri);
+    return hunk;
   }
 
-  async rejectHunk(target?: HunkCommandTarget | string, hunkId?: string): Promise<void> {
+  async rejectHunk(target?: HunkCommandTarget | string, hunkId?: string, allowed?: (hunk: DiffHunk) => boolean): Promise<DiffHunk | undefined> {
     const resolved = this.resolveHunk(target, hunkId);
     if (!resolved) {
-      return this.showNoHunkMessage();
+      this.showNoHunkMessage();
+      return;
     }
     const { uri } = resolved;
     await this.session.recompute(uri);
+    const document = await vscode.workspace.openTextDocument(uri);
     const hunk = this.diffs.getHunk(uri, resolved.hunk.id);
-    if (!hunk) {
+    if (!hunk || (allowed && !allowed(hunk))) {
       return;
     }
 
-    const document = await vscode.workspace.openTextDocument(uri);
     const edit = new vscode.WorkspaceEdit();
     edit.replace(
       uri,
@@ -60,6 +64,7 @@ export class HunkCommands {
       return;
     }
     await this.session.recompute(uri);
+    return hunk;
   }
 
   async requestHunkChange(

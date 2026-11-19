@@ -11,7 +11,7 @@ export class CodexEventCollector {
 
   constructor(
     private readonly manager: SessionManager,
-    private readonly confirmPatch: (patch: CodexPatch) => void = () => {},
+    private readonly confirmPatch: (patch: CodexPatch, sessionId: string, turnId?: string) => void = () => {},
     private readonly fileUri: (filename: string) => string = (filename) => pathToFileURL(filename).toString(),
   ) {}
 
@@ -98,7 +98,7 @@ export class CodexEventCollector {
         for (const file of event.files) {
           const patch = request.patches.find((item) => item.path === file.path && item.kind === file.kind);
           if (patch && file.content !== undefined && patch.after === file.content) {
-            this.confirmPatch(patch);
+            this.confirmPatch(patch, sessionId, event.turnId);
           }
           this.manager.recordEvent({
             ...metadata,

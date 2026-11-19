@@ -36,7 +36,7 @@ export async function connectTestCodex(): Promise<void> {
 }
 
 // Drive the same executable and payload contract as Codex, around a controlled file mutation.
-export async function codexWrite(uri: vscode.Uri, after: string | null, session?: ReviewSession): Promise<void> {
+export async function codexWrite(uri: vscode.Uri, after: string | null, session?: ReviewSession, turnId = "turn"): Promise<void> {
   const root = vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath;
   assert.ok(root);
   const workspace = await fs.realpath(root);
@@ -52,7 +52,7 @@ export async function codexWrite(uri: vscode.Uri, after: string | null, session?
     ...(after !== null ? textLines(after).map((line) => `+${line}`) : []),
     "*** End Patch"].join("\n");
   const payload = {
-    session_id: "integration-codex", turn_id: "turn", tool_use_id: randomUUID(),
+    session_id: "integration-codex", turn_id: turnId, tool_use_id: randomUUID(),
     cwd: workspace, tool_name: "apply_patch", tool_input: { command },
     tool_response: `Exit code: 0\nWall time: 0.1 seconds\nOutput:\nSuccess. Updated the following files:\n${after === null ? "D" : before === null ? "A" : "M"} ${relative}\n`,
   };

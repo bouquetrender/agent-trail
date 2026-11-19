@@ -17,22 +17,29 @@ function readMessages(filename: string): Record<string, string> {
 }
 
 suite("Localization manifest", () => {
-  test("provides English and Chinese for every manifest label without changing welcome actions", () => {
-    const manifest = readFileSync(path.join(root, "package.json"), "utf8");
-    const english = readMessages("package.nls.json");
-    const chinese = readMessages("package.nls.zh.json");
-    const keys = [...manifest.matchAll(/%([^%"]+)%/g)].map((match) => match[1]);
-    assert.ok(keys.includes("view.changes") && keys.includes("view.timeline"));
-    assert.deepStrictEqual([...keys].sort(), Object.keys(english).sort());
-    assert.deepStrictEqual(Object.keys(chinese).sort(), Object.keys(english).sort());
-    assert.strictEqual(english["view.changes"], "AGENT CHANGES");
-    assert.strictEqual(chinese["view.changes"], "智能体变更");
-    assert.strictEqual(chinese["view.timeline"], "会话时间线");
-    for (const key of keys) {
-      assert.deepStrictEqual(
-        [...chinese[key].matchAll(/command:([^)]+)/g)].map((match) => match[1]),
-        [...english[key].matchAll(/command:([^)]+)/g)].map((match) => match[1]),
-      );
+  test("exposes only commands and welcome actions in the selected plugin language", () => {
+    const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).contributes;
+    const labels = readMessages("package.nls.json");
+    assert.strictEqual(manifest.configuration.properties["agentTrail.language"].default, "zh-CN");
+    assert.strictEqual(labels["view.changes"], "智能体变更");
+    const keys = [...readFileSync(path.join(root, "package.json"), "utf8").matchAll(/%([^%"]+)%/g)].map((match) => match[1]);
+    assert.deepStrictEqual([...new Set(keys)].sort(), Object.keys(labels).sort());
+    const palette = manifest.menus.commandPalette as { command: string; when: string }[];
+    for (const { command, title } of manifest.commands) {
+      if (command.endsWith(".en") || command === "cursorForgery.switchLanguage") { continue; }
+      const english = manifest.commands.find((entry: { command: string }) => entry.command === command + ".en");
+      assert.ok(english && labels[english.title.slice(1, -1)] && labels[title.slice(1, -1)]);
+      const when = palette.find((entry) => entry.command === command)?.when;
+      assert.ok(when === "false" || when === "config.agentTrail.language != en");
+      assert.strictEqual(palette.find((entry) => entry.command === english.command)?.when,
+        when === "false" ? "false" : "config.agentTrail.language == en");
+    }
+    for (const row of manifest.viewsWelcome) {
+      const key = row.contents.slice(1, -1);
+      if (key.endsWith(".en")) { continue; }
+      const english = manifest.viewsWelcome.find((item: { contents: string }) => item.contents === "%" + key + ".en%");
+      assert.strictEqual(english.when, row.when.replace("!= en", "== en"));
+      assert.deepStrictEqual(labels[key].match(/command:[^)]+/g), labels[key + ".en"].match(/command:[^)]+/g));
     }
   });
 });

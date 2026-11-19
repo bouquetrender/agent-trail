@@ -1,5 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
+import { localize } from "../localize";
 
 export class SelectionHoverProvider
   implements vscode.HoverProvider, vscode.Disposable
@@ -41,9 +42,9 @@ export class SelectionHoverProvider
       vscode.Uri.file(path.dirname(document.uri.fsPath)),
     ]));
     const contents = new vscode.MarkdownString(
-      "[$(comment-discussion) Add Selection](command:chatgpt.addToThread)" +
-      ` · [$(file-add) Add File](command:chatgpt.addFileToThread?${fileArgs})` +
-      ` · [$(folder-opened) Add Folder](command:chatgpt.addFileToThread?${folderArgs})`,
+      `[$(comment-discussion) ${localize("Add Selection", "添加选区")}](command:chatgpt.addToThread)` +
+      ` · [$(file-add) ${localize("Add File", "添加文件")}](command:chatgpt.addFileToThread?${fileArgs})` +
+      ` · [$(folder-opened) ${localize("Add Folder", "添加文件夹")}](command:chatgpt.addFileToThread?${folderArgs})`,
       true,
     );
     contents.isTrusted = {

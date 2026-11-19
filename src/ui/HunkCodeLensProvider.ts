@@ -44,6 +44,8 @@ export class HunkCodeLensProvider
     });
   }
 
+  refresh(): void { this.changeEmitter.fire(); }
+
   dispose(): void {
     this.diffSubscription.dispose();
     this.changeEmitter.dispose();

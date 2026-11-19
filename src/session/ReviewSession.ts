@@ -3,6 +3,8 @@ import { promises as fs } from "fs";
 import * as path from "path";
 import { localize } from "../localize";
 import { DiffService } from "../diff/DiffService";
+import { computeHunks } from "../diff/computeHunks";
+import { TurnAttribution } from "../diff/TurnAttribution";
 import type { BaselineStore } from "./BaselineStore";
 import { EventStore } from "./EventStore";
 import { FileChangeCollector } from "./FileChangeCollector";
@@ -19,6 +21,7 @@ const EXTERNAL_CHANGE_WINDOW_MS = 500;
 export type ReviewSessionState = "inactive" | "capturing" | "ready";
 
 export class ReviewSession implements vscode.Disposable {
+  readonly turnAttribution = new TurnAttribution();
   readonly codexEvents: CodexEventCollector;
   private readonly collector: FileChangeCollector;
   private readonly branchWatcher: GitBranchWatcher;
@@ -50,10 +53,10 @@ export class ReviewSession implements vscode.Disposable {
     readonly diffs: DiffService,
     readonly agentSessions = new SessionManager(new EventStore()),
   ) {
-    this.codexEvents = new CodexEventCollector(agentSessions, (patch) => {
+    this.codexEvents = new CodexEventCollector(agentSessions, (patch, sessionId, turnId) => {
       const generation = this.generation;
       this.pendingCodexChanges = this.pendingCodexChanges
-        .then(() => this.confirmCodexChange(patch, generation))
+        .then(() => this.confirmCodexChange(patch, generation, JSON.stringify([sessionId, turnId])))
         .catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
           void vscode.window.showErrorMessage(localize(`AgentTrail could not record a Codex change: ${message}`, `无法记录 Codex 变更：${message}`));
@@ -165,26 +168,36 @@ export class ReviewSession implements vscode.Disposable {
     await this.pendingCodexChanges;
   }
 
-  private async confirmCodexChange(patch: CodexPatch, generation: number): Promise<void> {
+  private async confirmCodexChange(patch: CodexPatch, generation: number, turn: string): Promise<void> {
     if (!this.active || generation !== this.generation) { return; }
     const uri = this.workspaceUri(patch.path);
     if (!uri) { return; }
     const key = uri.toString();
     if (patch.kind !== "M") {
+      this.turnAttribution.forget(key);
       this.confirmedContents.delete(key);
       this.diffs.recordWholeFileChange(uri, patch.kind === "A" ? "added" : "deleted");
       return;
     }
     if (!this.baselineStore.has(uri) || patch.before === null || patch.after === null) { return; }
-    this.diffs.recordConfirmedChange(uri, patch.before, patch.after);
+    const patchHunks = this.diffs.recordConfirmedChange(uri, patch.before, patch.after);
     const document = await vscode.workspace.openTextDocument(uri);
     if (generation !== this.generation || document.isDirty) { return; }
     // Absorb unreported edits before this operation; never offer to reject them as Codex changes.
+    let baseline: string | undefined;
     if (this.confirmedContents.get(key) !== patch.before) {
+      this.turnAttribution.forget(key);
       await this.baselineStore.set(uri, patch.before);
       if (generation !== this.generation) { return; }
       this.baselineChangeEmitter.fire(uri);
+      baseline = patch.before;
+    } else {
+      baseline = await this.baselineStore.get(uri);
     }
+    if (baseline === undefined || generation !== this.generation) { return; }
+    const previous = computeHunks(key, baseline, patch.before);
+    const current = baseline === patch.before ? patchHunks : computeHunks(key, baseline, patch.after);
+    this.turnAttribution.record(key, previous, patchHunks, current, turn);
     this.confirmedContents.set(key, patch.after);
     await this.recompute(uri);
   }
@@ -199,13 +212,20 @@ export class ReviewSession implements vscode.Disposable {
     uris: readonly vscode.Uri[],
   ): Promise<boolean> {
     const keys = uris.map((uri) => uri.toString());
+    const previous = uris.map((uri) => this.diffs.get(uri)?.hunks ?? []);
+    const generation = this.generation;
     keys.forEach((key) => this.internalEdits.add(key));
     try {
       const applied = await vscode.workspace.applyEdit(edit);
       if (applied) {
-        for (const uri of uris) {
+        for (const [index, uri] of uris.entries()) {
           const document = await vscode.workspace.openTextDocument(uri);
-          this.confirmedContents.set(uri.toString(), document.getText());
+          const baseline = await this.baselineStore.get(uri);
+          if (generation !== this.generation) { break; }
+          const key = uri.toString();
+          const content = document.getText();
+          this.turnAttribution.afterReject(key, previous[index], baseline === undefined ? [] : computeHunks(key, baseline, content));
+          this.confirmedContents.set(key, content);
         }
       }
       return applied;
@@ -333,6 +353,7 @@ export class ReviewSession implements vscode.Disposable {
         return;
       }
       this.baselineChangeEmitter.fire(document.uri);
+      this.turnAttribution.forget(key);
       this.confirmedContents.delete(key);
       this.diffs.removePending(document.uri);
     } finally {
@@ -359,6 +380,7 @@ export class ReviewSession implements vscode.Disposable {
     this.pendingUserEdits.clear();
     this.internalEdits.clear();
     this.externalChangeTimes.clear();
+    this.turnAttribution.clear();
     this.confirmedContents.clear();
     this.active = false;
     this.setState("inactive");

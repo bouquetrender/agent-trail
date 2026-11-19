@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import { promises as fs } from "fs";
 import { localize } from "./localize";
 import { HunkCommands } from "./commands/HunkCommands";
+import { TurnReview } from "./commands/TurnReview";
 import { FileCommands } from "./commands/FileCommands";
 import { DiffService } from "./diff/DiffService";
 import { WorkspaceBaselineStore } from "./session/WorkspaceBaselineStore";
@@ -29,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
     session,
     baselineProvider,
   );
+  const turnReview = new TurnReview(session, hunkCommands);
   const codeLensProvider = new HunkCodeLensProvider(diffs);
   const selectionHoverProvider = new SelectionHoverProvider();
   const treeProvider = new ChangeTreeProvider(diffs);
@@ -192,12 +194,25 @@ export function activate(context: vscode.ExtensionContext): void {
       : undefined;
     updateTimelineUi();
   };
-  const stateSubscription = session.onDidChangeState(updateReviewUi);
+  const stateSubscription = session.onDidChangeState((state) => {
+    if (state !== "ready") { turnReview.stop(); }
+    updateReviewUi();
+  });
   const pendingSubscription = diffs.onDidChange(updateReviewUi);
   const activeEditorSubscription = vscode.window.onDidChangeActiveTextEditor(
     updateReviewUi,
   );
-  updateReviewUi();
+  const refreshLanguage = (): void => {
+    treeView.title = localize("Agent Changes", "智能体变更");
+    timelineView.title = localize("Session Timeline", "会话时间线");
+    treeProvider.refresh();
+    timelineProvider.refresh();
+    codeLensProvider.refresh();
+    statusBar.update();
+    turnReview.refresh();
+    updateReviewUi();
+  };
+  refreshLanguage();
   let sessionStartInProgress = false;
   const startSession = async (isReset = false, automatic = false): Promise<void> => {
     if (sessionStartInProgress) {
@@ -262,6 +277,21 @@ export function activate(context: vscode.ExtensionContext): void {
       await vscode.commands.executeCommand("setContext", "cursorForgery.timelineFailuresOnly", enabled);
       updateTimelineUi();
     }),
+    turnReview,
+    vscode.commands.registerCommand("cursorForgery.switchLanguage", async () => {
+      const language = await vscode.window.showQuickPick([
+        { label: "简体中文", value: "zh-CN" },
+        { label: "English", value: "en" },
+      ], { title: "AgentTrail · 选择语言 / Select language" });
+      if (language) {
+        await vscode.workspace.getConfiguration("agentTrail").update("language", language.value, vscode.ConfigurationTarget.Global);
+      }
+    }),
+    vscode.commands.registerCommand("cursorForgery.reviewTurn", (item) => turnReview.start(item)),
+    vscode.commands.registerCommand("cursorForgery.turnReviewActions", () => turnReview.actions()),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("agentTrail.language")) { refreshLanguage(); }
+    }),
     session,
     baselineProvider,
     codeLensProvider,
@@ -298,11 +328,11 @@ export function activate(context: vscode.ExtensionContext): void {
     ),
     vscode.commands.registerCommand(
       "cursorForgery.acceptHunk",
-      (target, hunkId) => hunkCommands.acceptHunk(target, hunkId),
+      (target, hunkId) => turnReview.decide((allowed) => hunkCommands.acceptHunk(target, hunkId, allowed)),
     ),
     vscode.commands.registerCommand(
       "cursorForgery.rejectHunk",
-      (target, hunkId) => hunkCommands.rejectHunk(target, hunkId),
+      (target, hunkId) => turnReview.decide((allowed) => hunkCommands.rejectHunk(target, hunkId, allowed)),
     ),
     vscode.commands.registerCommand(
       "cursorForgery.requestHunkChange",
@@ -318,22 +348,30 @@ export function activate(context: vscode.ExtensionContext): void {
         hunkCommands.openHunk(target, hunkId, historical),
     ),
     vscode.commands.registerCommand("cursorForgery.acceptFile", (target) =>
-      fileCommands.acceptFile(target),
+      turnReview.fileDecision(() => fileCommands.acceptFile(target)),
     ),
     vscode.commands.registerCommand("cursorForgery.rejectFile", (target) =>
-      fileCommands.rejectFile(target),
+      turnReview.fileDecision(() => fileCommands.rejectFile(target)),
     ),
     vscode.commands.registerCommand("cursorForgery.acceptAll", () =>
-      fileCommands.acceptAll(),
+      turnReview.fileDecision(() => fileCommands.acceptAll()),
     ),
     vscode.commands.registerCommand("cursorForgery.rejectAll", () =>
-      fileCommands.rejectAll(),
+      turnReview.fileDecision(() => fileCommands.rejectAll()),
     ),
     vscode.commands.registerCommand(
       "cursorForgery.addToCodexThread",
       addToCodexThread,
     ),
   );
+
+  // VS Code resolves manifest command titles before activating the extension.
+  // Both language entries forward to the same public command and preserve its arguments.
+  const manifestCommands: { command: string }[] = context.extension.packageJSON.contributes.commands;
+  for (const { command } of manifestCommands.filter((entry) => entry.command.endsWith(".en"))) {
+    context.subscriptions.push(vscode.commands.registerCommand(command, (...args) =>
+      vscode.commands.executeCommand(command.slice(0, -3), ...args)));
+  }
 
   if (vscode.workspace.workspaceFolders?.length) {
     void startCodexReaders().catch(reportCodexError);

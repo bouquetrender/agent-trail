@@ -161,6 +161,8 @@ export class ChangeTreeProvider
     return [];
   }
 
+  refresh(): void { this.changeEmitter.fire(); }
+
   dispose(): void {
     this.diffSubscription.dispose();
     this.changeEmitter.dispose();

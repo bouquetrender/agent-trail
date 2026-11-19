@@ -71,12 +71,13 @@ export class DiffService implements vscode.Disposable {
     }
   }
 
-  recordConfirmedChange(uri: vscode.Uri, before: string, after: string): void {
+  recordConfirmedChange(uri: vscode.Uri, before: string, after: string) {
     const hunks = computeHunks(uri.toString(), before, after);
     if (hunks.length > 0) {
       this.history.record({ uri: uri.toString(), hunks });
       this.changeEmitter.fire();
     }
+    return hunks;
   }
 
   async recompute(uri: vscode.Uri, expectedContent?: string): Promise<void> {

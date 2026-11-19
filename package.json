@@ -32,8 +32,20 @@
         "toggled": "cursorForgery.timelineFailuresOnly"
       },
       {
+        "command": "cursorForgery.toggleTimelineFailures.en",
+        "title": "%command.toggleTimelineFailures.en%",
+        "icon": "$(filter)",
+        "toggled": "cursorForgery.timelineFailuresOnly"
+      },
+      {
         "command": "cursorForgery.connectCodex",
         "title": "%command.connectCodex%",
+        "icon": "$(plug)",
+        "enablement": "workspaceFolderCount > 0 && isWorkspaceTrusted"
+      },
+      {
+        "command": "cursorForgery.connectCodex.en",
+        "title": "%command.connectCodex.en%",
         "icon": "$(plug)",
         "enablement": "workspaceFolderCount > 0 && isWorkspaceTrusted"
       },
@@ -44,8 +56,19 @@
         "enablement": "cursorForgery.agentSessionActive && cursorForgery.sessionState == ready"
       },
       {
+        "command": "cursorForgery.endAgentSession.en",
+        "title": "%command.endAgentSession.en%",
+        "icon": "$(pass)",
+        "enablement": "cursorForgery.agentSessionActive && cursorForgery.sessionState == ready"
+      },
+      {
         "command": "cursorForgery.startSession",
         "title": "%command.startSession%",
+        "enablement": "cursorForgery.sessionState != capturing"
+      },
+      {
+        "command": "cursorForgery.startSession.en",
+        "title": "%command.startSession.en%",
         "enablement": "cursorForgery.sessionState != capturing"
       },
       {
@@ -55,8 +78,19 @@
         "enablement": "cursorForgery.sessionState == ready"
       },
       {
+        "command": "cursorForgery.resetSession.en",
+        "title": "%command.resetSession.en%",
+        "icon": "$(clear-all)",
+        "enablement": "cursorForgery.sessionState == ready"
+      },
+      {
         "command": "cursorForgery.acceptHunk",
         "title": "%command.acceptHunk%",
+        "icon": "$(check)"
+      },
+      {
+        "command": "cursorForgery.acceptHunk.en",
+        "title": "%command.acceptHunk.en%",
         "icon": "$(check)"
       },
       {
@@ -65,8 +99,18 @@
         "icon": "$(discard)"
       },
       {
+        "command": "cursorForgery.rejectHunk.en",
+        "title": "%command.rejectHunk.en%",
+        "icon": "$(discard)"
+      },
+      {
         "command": "cursorForgery.requestHunkChange",
         "title": "%command.requestHunkChange%",
+        "icon": "$(comment-discussion)"
+      },
+      {
+        "command": "cursorForgery.requestHunkChange.en",
+        "title": "%command.requestHunkChange.en%",
         "icon": "$(comment-discussion)"
       },
       {
@@ -74,12 +118,25 @@
         "title": "%command.openHunkDiff%"
       },
       {
+        "command": "cursorForgery.openHunkDiff.en",
+        "title": "%command.openHunkDiff.en%"
+      },
+      {
         "command": "cursorForgery.openHunk",
         "title": "%command.openHunk%"
       },
       {
+        "command": "cursorForgery.openHunk.en",
+        "title": "%command.openHunk.en%"
+      },
+      {
         "command": "cursorForgery.acceptFile",
         "title": "%command.acceptFile%",
+        "icon": "$(check-all)"
+      },
+      {
+        "command": "cursorForgery.acceptFile.en",
+        "title": "%command.acceptFile.en%",
         "icon": "$(check-all)"
       },
       {
@@ -88,8 +145,19 @@
         "icon": "$(discard)"
       },
       {
+        "command": "cursorForgery.rejectFile.en",
+        "title": "%command.rejectFile.en%",
+        "icon": "$(discard)"
+      },
+      {
         "command": "cursorForgery.acceptAll",
         "title": "%command.acceptAll%",
+        "icon": "$(check-all)",
+        "enablement": "cursorForgery.hasPendingChanges"
+      },
+      {
+        "command": "cursorForgery.acceptAll.en",
+        "title": "%command.acceptAll.en%",
         "icon": "$(check-all)",
         "enablement": "cursorForgery.hasPendingChanges"
       },
@@ -100,8 +168,32 @@
         "enablement": "cursorForgery.hasPendingChanges"
       },
       {
+        "command": "cursorForgery.rejectAll.en",
+        "title": "%command.rejectAll.en%",
+        "icon": "$(trash)",
+        "enablement": "cursorForgery.hasPendingChanges"
+      },
+      {
         "command": "cursorForgery.addToCodexThread",
         "title": "%command.addToCodexThread%"
+      },
+      {
+        "command": "cursorForgery.addToCodexThread.en",
+        "title": "%command.addToCodexThread.en%"
+      },
+      {
+        "command": "cursorForgery.reviewTurn",
+        "title": "%command.reviewTurn%",
+        "icon": "$(inspect)"
+      },
+      {
+        "command": "cursorForgery.reviewTurn.en",
+        "title": "%command.reviewTurn.en%",
+        "icon": "$(inspect)"
+      },
+      {
+        "command": "cursorForgery.switchLanguage",
+        "title": "AgentTrail：切换语言 / Change Language"
       }
     ],
     "views": {
@@ -120,40 +212,74 @@
       {
         "view": "cursorForgery.timeline",
         "contents": "%welcome.codex%",
-        "when": "workspaceFolderCount > 0"
+        "when": "workspaceFolderCount > 0 && config.agentTrail.language != en"
+      },
+      {
+        "view": "cursorForgery.timeline",
+        "contents": "%welcome.codex.en%",
+        "when": "workspaceFolderCount > 0 && config.agentTrail.language == en"
       },
       {
         "view": "cursorForgery.changes",
         "contents": "%welcome.start%",
-        "when": "cursorForgery.sessionState != capturing && cursorForgery.sessionState != ready && workspaceFolderCount > 0"
+        "when": "cursorForgery.sessionState != capturing && cursorForgery.sessionState != ready && workspaceFolderCount > 0 && config.agentTrail.language != en"
+      },
+      {
+        "view": "cursorForgery.changes",
+        "contents": "%welcome.start.en%",
+        "when": "cursorForgery.sessionState != capturing && cursorForgery.sessionState != ready && workspaceFolderCount > 0 && config.agentTrail.language == en"
       },
       {
         "view": "cursorForgery.changes",
         "contents": "%welcome.workspace%",
-        "when": "workspaceFolderCount == 0"
+        "when": "workspaceFolderCount == 0 && config.agentTrail.language != en"
+      },
+      {
+        "view": "cursorForgery.changes",
+        "contents": "%welcome.workspace.en%",
+        "when": "workspaceFolderCount == 0 && config.agentTrail.language == en"
       },
       {
         "view": "cursorForgery.changes",
         "contents": "%welcome.capturing%",
-        "when": "cursorForgery.sessionState == capturing"
+        "when": "cursorForgery.sessionState == capturing && config.agentTrail.language != en"
+      },
+      {
+        "view": "cursorForgery.changes",
+        "contents": "%welcome.capturing.en%",
+        "when": "cursorForgery.sessionState == capturing && config.agentTrail.language == en"
       },
       {
         "view": "cursorForgery.changes",
         "contents": "%welcome.ready%",
-        "when": "cursorForgery.sessionState == ready"
+        "when": "cursorForgery.sessionState == ready && config.agentTrail.language != en"
+      },
+      {
+        "view": "cursorForgery.changes",
+        "contents": "%welcome.ready.en%",
+        "when": "cursorForgery.sessionState == ready && config.agentTrail.language == en"
       }
     ],
     "submenus": [
       {
         "id": "cursorForgery.moreReviewActions",
         "label": "%menu.moreReviewActions%"
+      },
+      {
+        "id": "cursorForgery.moreReviewActions.en",
+        "label": "%menu.moreReviewActions.en%"
       }
     ],
     "menus": {
       "editor/context": [
         {
           "submenu": "cursorForgery.moreReviewActions",
-          "when": "resourceScheme == file && cursorForgery.activeFileHasPendingChanges",
+          "when": "resourceScheme == file && cursorForgery.activeFileHasPendingChanges && config.agentTrail.language != en",
+          "group": "9_cutcopypaste@10"
+        },
+        {
+          "submenu": "cursorForgery.moreReviewActions.en",
+          "when": "resourceScheme == file && cursorForgery.activeFileHasPendingChanges && config.agentTrail.language == en",
           "group": "9_cutcopypaste@10"
         }
       ],
@@ -165,76 +291,295 @@
       ],
       "commandPalette": [
         {
+          "command": "cursorForgery.toggleTimelineFailures",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.toggleTimelineFailures.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.connectCodex",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.connectCodex.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.endAgentSession",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.endAgentSession.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.startSession",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.startSession.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.resetSession",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.resetSession.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.acceptHunk",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.acceptHunk.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.rejectHunk",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.rejectHunk.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.requestHunkChange",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.requestHunkChange.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.openHunkDiff",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.openHunkDiff.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.openHunk",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.openHunk.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.acceptFile",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.acceptFile.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.rejectFile",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.rejectFile.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.acceptAll",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.acceptAll.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.rejectAll",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.rejectAll.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
           "command": "cursorForgery.addToCodexThread",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.addToCodexThread.en",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.reviewTurn",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.reviewTurn.en",
           "when": "false"
         }
       ],
       "explorer/context": [
         {
           "command": "cursorForgery.addToCodexThread",
-          "when": "resourceScheme == file",
+          "when": "resourceScheme == file && config.agentTrail.language != en",
+          "group": "4_search@10"
+        },
+        {
+          "command": "cursorForgery.addToCodexThread.en",
+          "when": "resourceScheme == file && config.agentTrail.language == en",
           "group": "4_search@10"
         }
       ],
       "view/title": [
         {
           "command": "cursorForgery.toggleTimelineFailures",
-          "when": "view == cursorForgery.timeline",
+          "when": "view == cursorForgery.timeline && config.agentTrail.language != en",
+          "group": "navigation@2"
+        },
+        {
+          "command": "cursorForgery.toggleTimelineFailures.en",
+          "when": "view == cursorForgery.timeline && config.agentTrail.language == en",
           "group": "navigation@2"
         },
         {
           "command": "cursorForgery.connectCodex",
-          "when": "view == cursorForgery.timeline",
+          "when": "view == cursorForgery.timeline && config.agentTrail.language != en",
+          "group": "navigation@0"
+        },
+        {
+          "command": "cursorForgery.connectCodex.en",
+          "when": "view == cursorForgery.timeline && config.agentTrail.language == en",
           "group": "navigation@0"
         },
         {
           "command": "cursorForgery.endAgentSession",
-          "when": "view == cursorForgery.timeline && cursorForgery.agentSessionActive && cursorForgery.sessionState == ready",
+          "when": "view == cursorForgery.timeline && cursorForgery.agentSessionActive && cursorForgery.sessionState == ready && config.agentTrail.language != en",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cursorForgery.endAgentSession.en",
+          "when": "view == cursorForgery.timeline && cursorForgery.agentSessionActive && cursorForgery.sessionState == ready && config.agentTrail.language == en",
           "group": "navigation@1"
         },
         {
           "command": "cursorForgery.acceptAll",
-          "when": "view == cursorForgery.changes && cursorForgery.hasPendingChanges",
+          "when": "view == cursorForgery.changes && cursorForgery.hasPendingChanges && config.agentTrail.language != en",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cursorForgery.acceptAll.en",
+          "when": "view == cursorForgery.changes && cursorForgery.hasPendingChanges && config.agentTrail.language == en",
           "group": "navigation@1"
         },
         {
           "command": "cursorForgery.rejectAll",
-          "when": "view == cursorForgery.changes && cursorForgery.hasPendingChanges",
+          "when": "view == cursorForgery.changes && cursorForgery.hasPendingChanges && config.agentTrail.language != en",
+          "group": "navigation@2"
+        },
+        {
+          "command": "cursorForgery.rejectAll.en",
+          "when": "view == cursorForgery.changes && cursorForgery.hasPendingChanges && config.agentTrail.language == en",
           "group": "navigation@2"
         },
         {
           "command": "cursorForgery.resetSession",
-          "when": "view == cursorForgery.changes && cursorForgery.sessionState == ready",
+          "when": "view == cursorForgery.changes && cursorForgery.sessionState == ready && config.agentTrail.language != en",
+          "group": "navigation@3"
+        },
+        {
+          "command": "cursorForgery.resetSession.en",
+          "when": "view == cursorForgery.changes && cursorForgery.sessionState == ready && config.agentTrail.language == en",
           "group": "navigation@3"
         }
       ],
       "view/item/context": [
         {
+          "command": "cursorForgery.reviewTurn",
+          "when": "view == cursorForgery.timeline && viewItem == cursorForgery.turn && cursorForgery.sessionState == ready && config.agentTrail.language != en",
+          "group": "inline@1"
+        },
+        {
+          "command": "cursorForgery.reviewTurn.en",
+          "when": "view == cursorForgery.timeline && viewItem == cursorForgery.turn && cursorForgery.sessionState == ready && config.agentTrail.language == en",
+          "group": "inline@1"
+        },
+        {
           "submenu": "cursorForgery.moreReviewActions",
-          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk && config.agentTrail.language != en",
+          "group": "1_review"
+        },
+        {
+          "submenu": "cursorForgery.moreReviewActions.en",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk && config.agentTrail.language == en",
           "group": "1_review"
         },
         {
           "command": "cursorForgery.acceptFile",
-          "when": "view == cursorForgery.changes && viewItem == cursorForgery.file",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.file && config.agentTrail.language != en",
+          "group": "inline@1"
+        },
+        {
+          "command": "cursorForgery.acceptFile.en",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.file && config.agentTrail.language == en",
           "group": "inline@1"
         },
         {
           "command": "cursorForgery.rejectFile",
-          "when": "view == cursorForgery.changes && viewItem == cursorForgery.file",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.file && config.agentTrail.language != en",
+          "group": "inline@2"
+        },
+        {
+          "command": "cursorForgery.rejectFile.en",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.file && config.agentTrail.language == en",
           "group": "inline@2"
         },
         {
           "command": "cursorForgery.acceptHunk",
-          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk && config.agentTrail.language != en",
+          "group": "inline@1"
+        },
+        {
+          "command": "cursorForgery.acceptHunk.en",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk && config.agentTrail.language == en",
           "group": "inline@1"
         },
         {
           "command": "cursorForgery.rejectHunk",
-          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk && config.agentTrail.language != en",
+          "group": "inline@2"
+        },
+        {
+          "command": "cursorForgery.rejectHunk.en",
+          "when": "view == cursorForgery.changes && viewItem == cursorForgery.hunk && config.agentTrail.language == en",
           "group": "inline@2"
         }
+      ],
+      "cursorForgery.moreReviewActions.en": [
+        {
+          "command": "cursorForgery.requestHunkChange.en",
+          "group": "1_review"
+        }
       ]
+    },
+    "configuration": {
+      "title": "AgentTrail",
+      "properties": {
+        "agentTrail.language": {
+          "type": "string",
+          "enum": [
+            "zh-CN",
+            "en"
+          ],
+          "enumItemLabels": [
+            "简体中文",
+            "English"
+          ],
+          "default": "zh-CN",
+          "scope": "application",
+          "description": "AgentTrail 界面语言 / AgentTrail display language"
+        }
+      }
     }
   },
   "scripts": {

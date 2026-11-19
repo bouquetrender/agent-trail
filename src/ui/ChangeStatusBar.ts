@@ -29,7 +29,7 @@ export class ChangeStatusBar implements vscode.Disposable {
     this.item.dispose();
   }
 
-  private update(): void {
+  update(): void {
     const state = this.session.getState();
     this.item.command = state === "inactive"
       ? "cursorForgery.startSession"

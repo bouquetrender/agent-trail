@@ -8,7 +8,7 @@ import { MemoryBaselineStore } from "../../session/MemoryBaselineStore";
 import { ReviewSession } from "../../session/ReviewSession";
 import { codexWrite, connectTestCodex } from "./codexFixture";
 import { normalizeHook } from "../../codex/hook";
-import { AgentEventItem, AgentSessionItem, SessionTimelineProvider } from "../../ui/SessionTimelineProvider";
+import { AgentEventItem, AgentSessionItem, AgentTurnItem, SessionTimelineProvider } from "../../ui/SessionTimelineProvider";
 import { WorkspaceBaselineStore } from "../../session/WorkspaceBaselineStore";
 import { ChangeStatusBar } from "../../ui/ChangeStatusBar";
 import { SelectionHoverProvider } from "../../ui/SelectionHoverProvider";
@@ -1204,6 +1204,83 @@ suite("AgentTrail extension", function () {
     await waitForNoCodeLenses(sampleUri);
 
     assert.strictEqual((await getCodeLenses(sampleUri)).length, 0);
+  });
+
+  test("reviews only the selected turn, advances across files and leaves skipped changes pending", async function () {
+    this.timeout(15_000);
+    let session: ReviewSession | undefined;
+    const start = ReviewSession.prototype.start;
+    ReviewSession.prototype.start = function (report) {
+      session = this;
+      return start.call(this, report);
+    };
+    try {
+      await vscode.commands.executeCommand("cursorForgery.resetSession");
+    } finally { ReviewSession.prototype.start = start; }
+    assert.ok(session);
+    await codexWrite(sampleUri, "ALPHA\nbeta\ngamma\n", undefined, "first");
+    await codexWrite(secondUri, SECOND_MODIFIED, undefined, "first");
+    await codexWrite(sampleUri, "ALPHA\nbeta\nGAMMA\n", undefined, "second");
+    await waitForWatcher();
+    const timeline = new SessionTimelineProvider(session.agentSessions);
+    const root = timeline.getChildren()[0];
+    const turn = timeline.getChildren(root).find((item) => item instanceof AgentTurnItem && item.externalTurnId === "first");
+    assert.ok(turn && turn.contextValue === "cursorForgery.turn");
+    const picker = vscode.window.showQuickPick;
+    let action = "skip";
+    const targets: string[] = [];
+    const titles: string[] = [];
+    vscode.window.showQuickPick = (async (items: { action?: string; value?: string }[], options: vscode.QuickPickOptions) => {
+      if (items.some((item) => item.value === "zh-CN")) { return items.find((item) => item.value === "zh-CN"); }
+      titles.push(options.title!);
+      targets.push(options.placeHolder!);
+      return items.find((item) => item.action === action);
+    }) as unknown as typeof picker;
+    try {
+      await vscode.commands.executeCommand("cursorForgery.reviewTurn.en", turn);
+      const first = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+      assert.ok(first instanceof vscode.TabInputTextDiff && first.modified.toString() === sampleUri.toString());
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      const second = vscode.window.tabGroups.activeTabGroup.activeTab?.input;
+      assert.ok(second instanceof vscode.TabInputTextDiff && second.modified.toString() === secondUri.toString());
+      await vscode.commands.executeCommand("cursorForgery.switchLanguage");
+      assert.strictEqual(vscode.workspace.getConfiguration("agentTrail").get("language"), "zh-CN");
+      action = "reject";
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.match(titles[0], /Review turn/);
+      assert.match(titles[1], /审查第 1 轮/);
+      assert.strictEqual((await vscode.workspace.openTextDocument(secondUri)).getText(), SECOND_ORIGINAL);
+      assert.strictEqual((await getCodeLenses(sampleUri)).length, 6);
+      await vscode.commands.executeCommand("cursorForgery.reviewTurn", turn);
+      action = "accept";
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.strictEqual((await getCodeLenses(sampleUri)).length, 3);
+      assert.strictEqual(session.diffs.get(sampleUri)?.hunks[0].currentText, "GAMMA\n");
+      assert.strictEqual(targets.length, 3);
+      await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+      assert.strictEqual(targets.length, 3, "navigation ended after the last eligible hunk");
+
+      await codexWrite(sampleUri, "ALPHA\nbeta\nTHIRD\n", undefined, "third");
+      await waitForWatcher();
+      const third = timeline.getChildren(root).find((item) => item instanceof AgentTurnItem && item.externalTurnId === "third");
+      assert.ok(third);
+      const messages: string[] = [];
+      const showMessage = vscode.window.showInformationMessage;
+      vscode.window.showInformationMessage = async (message: string) => { messages.push(message); return undefined; };
+      try {
+        await vscode.commands.executeCommand("cursorForgery.reviewTurn", third);
+        assert.ok(messages.some((message) => message.includes("1 处跨轮合并的变更")));
+        await vscode.commands.executeCommand("cursorForgery.turnReviewActions");
+        assert.strictEqual(targets.length, 3);
+        assert.strictEqual((await getCodeLenses(sampleUri)).length, 3);
+      } finally {
+        vscode.window.showInformationMessage = showMessage;
+      }
+    } finally {
+      vscode.window.showQuickPick = picker;
+      await vscode.workspace.getConfiguration("agentTrail").update("language", "en", true);
+      timeline.dispose();
+    }
   });
 
   test("opens a native diff with baseline and current documents", async () => {

@@ -5,8 +5,8 @@
 Review coding-agent file changes and record Codex tool activity in VS Code.
 Agent Changes and Session Timeline both use Codex hooks as their source.
 The extension does not call AI APIs.
-The review views follow VS Code's display language: Chinese for Chinese locales,
-English for all others.
+AgentTrail defaults to Simplified Chinese. Run **AgentTrail：切换语言 / Change Language**
+or change `agentTrail.language` in Settings to switch to English during a session.
 
 ## Getting started
 
@@ -23,6 +23,12 @@ English for all others.
    their recorded order. The toolbar filter shows failed calls with both their
    requests and results. Each turn summarizes files, calls and failures; the status
    shows waiting for the first event, latest activity or paused recording.
+
+In **Session Timeline**, hover over a turn and select **Review This Turn**. Pending changes
+open in file and line order. Click **Review turn N** in the status bar to accept, reject,
+skip or exit. Accepting or rejecting the current hunk opens the next one. Skipped
+changes are available the next time you review the turn. Review hunks shared by
+multiple turns in **Agent Changes**.
 
 **History** keeps reviewed changes for reference. **Start Session** / **Reset Session**
 begins a fresh review; previous timelines remain available. **End Agent Session**

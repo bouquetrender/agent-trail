@@ -41,7 +41,7 @@ export class AgentSessionItem extends vscode.TreeItem {
     this.description = `${status} · ${activitySummary(session.events)}`;
     const agent = session.agent === "unknown" ? localize("unknown", "未知") : session.agent;
     const provider = session.provider === "unknown" ? localize("unknown", "未知") : session.provider;
-    this.tooltip = `${agent} / ${provider}\n${new Date(session.startedAt).toISOString()}${session.externalSessionId ? `\nCodex session: ${session.externalSessionId}` : ""}${session.summary ? `\n${session.summary}` : ""}`;
+    this.tooltip = `${agent} / ${provider}\n${new Date(session.startedAt).toISOString()}${session.externalSessionId ? `\n${localize("Codex session", "Codex 会话")}: ${session.externalSessionId}` : ""}${session.summary ? `\n${session.summary}` : ""}`;
   }
 }
 
@@ -50,7 +50,7 @@ export class AgentTurnItem extends vscode.TreeItem {
     readonly sessionId: string,
     readonly externalTurnId: string | undefined,
     events: readonly AgentEvent[],
-    turnNumber: number,
+    readonly turnNumber: number,
     expanded: boolean,
   ) {
     const title = externalTurnId
@@ -60,11 +60,12 @@ export class AgentTurnItem extends vscode.TreeItem {
       ? vscode.TreeItemCollapsibleState.Expanded
       : vscode.TreeItemCollapsibleState.Collapsed);
     this.id = JSON.stringify([sessionId, "turn", externalTurnId ?? null]);
+    if (externalTurnId) { this.contextValue = "cursorForgery.turn"; }
     this.description = activitySummary(events);
     this.tooltip = [
       title,
       `${new Date(events[0].timestamp).toISOString()} – ${new Date(events[events.length - 1].timestamp).toISOString()}`,
-      externalTurnId ? `Codex turn: ${externalTurnId}`
+      externalTurnId ? `${localize("Codex turn", "Codex 轮次")}: ${externalTurnId}`
         : localize("These events have no conversation turn ID.", "这些记录没有对话轮次 ID。"),
     ].join("\n");
   }
@@ -95,7 +96,7 @@ export class AgentEventItem extends vscode.TreeItem {
       this.description = details.join(" · ");
       this.tooltip = [payload.command || payload.tool, ...details, provenance,
         `${localize("Time", "时间")}: ${new Date(event.timestamp).toISOString()}`,
-        `Codex turn: ${event.externalTurnId ?? ""}`, `Codex tool call: ${event.externalCallId ?? ""}`,
+        `${localize("Codex turn", "Codex 轮次")}: ${event.externalTurnId ?? ""}`, `${localize("Codex tool call", "Codex 工具调用")}: ${event.externalCallId ?? ""}`,
       ].join("\n");
       return;
     }
@@ -242,6 +243,8 @@ export class SessionTimelineProvider
     }
     return [];
   }
+
+  refresh(): void { this.changeEmitter.fire(); }
 
   dispose(): void {
     this.subscription.dispose();

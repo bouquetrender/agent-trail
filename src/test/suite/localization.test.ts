@@ -18,15 +18,16 @@ suite("Review localization", () => {
     languageDescriptor = descriptor;
   });
 
-  teardown(() => {
+  teardown(async () => {
+    await vscode.workspace.getConfiguration("agentTrail").update("language", "en", true);
     Object.defineProperty(vscode.env, "language", languageDescriptor);
   });
 
-  for (const [language, chinese] of [
-    ["zh", true], ["zh-cn", true], ["zh-tw", true], ["zh-hk", true],
-    ["en", false], ["ja", false], ["de", false],
+  for (const [language, setting, chinese] of [
+    ["en", undefined, true], ["en", "zh-CN", true], ["zh-cn", "en", false],
   ] as const) {
-    test(`renders review and timeline text for ${language} while preserving commands and data`, () => {
+    test(`renders review and timeline text for host ${language} with setting ${setting} while preserving commands and data`, async () => {
+      await vscode.workspace.getConfiguration("agentTrail").update("language", setting, true);
       Object.defineProperty(vscode.env, "language", { value: language, configurable: true });
       assert.strictEqual(new CurrentTurnItem().label, chinese ? "待审查" : "Pending Review");
       const history = new AllAgentChangesItem();
