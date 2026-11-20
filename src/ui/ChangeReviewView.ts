@@ -151,21 +151,15 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
     const toggle = hasChildren ? this.toggle(key, "", "disclose", t("Show or hide change hunks", "展开或收起变更块")) : "";
     const name = item.command ? this.command("open:" + key, label, item.command.command, item.command.arguments ?? [], "name", String(item.tooltip)) : escape(label);
     const meta = item.description ? `<span class="meta" title="${escape(String(item.description))}">${escape(String(item.description))}</span>` : "";
-    let actions = "";
+    let compare = "";
     if (observed) {
-      actions += this.command("compare:" + key, t("Compare", "对比"), "cursorForgery.inspectObservedFile", [item.uri.toString(), item.event.id]);
-      if (pending) {
-        actions += this.command("pass:" + key, t("Pass", "通过"), "cursorForgery.acceptFile", [item.uri, item.event.id], "action",
-          t("Keep file changes and mark reviewed", "保留该文件的修改并标记为已审查"));
-      }
+      compare = this.command("compare:" + key, t("Compare", "对比"), "cursorForgery.inspectObservedFile", [item.uri.toString(), item.event.id]);
     } else if (pending && hasChildren) {
       const hunk = item.fileDiff.hunks[0];
-      actions += this.command("compare:" + key, t("Compare", "对比"), "cursorForgery.openHunkDiff", [hunk.uri, hunk.id]);
-      actions += this.command("pass:" + key, t("Pass", "通过"), "cursorForgery.acceptFile", [item.uri]);
-      actions += this.command("reject:" + key, t("Reject", "拒绝"), "cursorForgery.rejectFile", [item.uri]);
+      compare = this.command("compare:" + key, t("Compare", "对比"), "cursorForgery.openHunkDiff", [hunk.uri, hunk.id]);
     }
     const active = pending && currentUri === item.uri.toString();
-    let html = `<div class="row file${active ? " current" : ""}"><div class="identity">${toggle}${name}${meta}</div><div class="actions">${actions}</div></div>`;
+    let html = `<div class="row file${active ? " current" : ""}"><div class="identity">${toggle}${name}${meta}</div><div class="actions">${compare}</div></div>`;
     if (hasChildren && this.expanded.has(key)) {
       for (const child of this.tree.getChildren(item)) {
         if (!(child instanceof HunkChangeItem) || !child.command) { continue; }

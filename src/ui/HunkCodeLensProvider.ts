@@ -35,7 +35,12 @@ export class HunkCodeLensProvider
       const { document } = editor;
       if (document.uri.scheme !== "file") { continue; }
       const hunks = this.diffs.get(document.uri)?.hunks ?? [];
-      editor.setDecorations(this.hunkHighlight, hunks.map((hunk) => hunkAnchor(document, hunk.newStartLine)));
+      const ranges = hunks.map((hunk) => {
+        const start = hunkAnchor(document, hunk.newStartLine).start;
+        const endLine = Math.min(start.line + Math.max(hunk.newLineCount - 1, 0), document.lineCount - 1);
+        return new vscode.Range(start, document.lineAt(endLine).range.end);
+      });
+      editor.setDecorations(this.hunkHighlight, ranges);
     }
   }
 
