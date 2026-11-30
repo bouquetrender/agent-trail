@@ -2,7 +2,7 @@
   "name": "agent-trail",
   "displayName": "AgentTrail",
   "description": "%extension.description%",
-  "version": "1.0.1",
+  "version": "1.2.0",
   "publisher": "local",
   "author": "liujw",
   "repository": {
@@ -20,7 +20,8 @@
     "onCommand:cursorForgery.startSession",
     "onCommand:cursorForgery.resetSession",
     "onView:cursorForgery.changes",
-    "onView:cursorForgery.timeline"
+    "onView:cursorForgery.timeline",
+    "onView:cursorForgery.codeBookmarks"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -214,6 +215,90 @@
         "command": "cursorForgery.collapseChanges.en",
         "title": "%command.collapseChanges.en%",
         "icon": "$(collapse-all)"
+      },
+      {
+        "command": "cursorForgery.addCodeBookmark",
+        "title": "%command.addCodeBookmark%",
+        "icon": "$(bookmark)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.addCodeBookmark.en",
+        "title": "%command.addCodeBookmark.en%",
+        "icon": "$(bookmark)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.addCodeBookmarkToGroup",
+        "title": "%command.addCodeBookmark%"
+      },
+      {
+        "command": "cursorForgery.addCodeBookmarkToGroup.en",
+        "title": "%command.addCodeBookmark.en%"
+      },
+      {
+        "command": "cursorForgery.addBookmarkGroup",
+        "title": "%command.addBookmarkGroup%",
+        "icon": "$(new-folder)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.addBookmarkGroup.en",
+        "title": "%command.addBookmarkGroup.en%",
+        "icon": "$(new-folder)",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.renameBookmarkGroup",
+        "title": "%command.renameBookmarkGroup%"
+      },
+      {
+        "command": "cursorForgery.renameBookmarkGroup.en",
+        "title": "%command.renameBookmarkGroup.en%"
+      },
+      {
+        "command": "cursorForgery.deleteBookmarkGroup",
+        "title": "%command.deleteBookmarkGroup%"
+      },
+      {
+        "command": "cursorForgery.deleteBookmarkGroup.en",
+        "title": "%command.deleteBookmarkGroup.en%"
+      },
+      {
+        "command": "cursorForgery.moveCodeBookmark",
+        "title": "%command.moveCodeBookmark%"
+      },
+      {
+        "command": "cursorForgery.moveCodeBookmark.en",
+        "title": "%command.moveCodeBookmark.en%"
+      },
+      {
+        "command": "cursorForgery.removeCodeBookmark",
+        "title": "%command.removeCodeBookmark%"
+      },
+      {
+        "command": "cursorForgery.removeCodeBookmark.en",
+        "title": "%command.removeCodeBookmark.en%"
+      },
+      {
+        "command": "cursorForgery.importCodeBookmarks",
+        "title": "%command.importCodeBookmarks%",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.importCodeBookmarks.en",
+        "title": "%command.importCodeBookmarks.en%",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.exportCodeBookmarks",
+        "title": "%command.exportCodeBookmarks%",
+        "enablement": "workspaceFolderCount > 0"
+      },
+      {
+        "command": "cursorForgery.exportCodeBookmarks.en",
+        "title": "%command.exportCodeBookmarks.en%",
+        "enablement": "workspaceFolderCount > 0"
       }
     ],
     "views": {
@@ -221,11 +306,18 @@
         {
           "id": "cursorForgery.changes",
           "name": "%view.changes%",
-          "type": "webview"
+          "type": "webview",
+          "when": "config.agentTrail.views.showChanges"
         },
         {
           "id": "cursorForgery.timeline",
-          "name": "%view.timeline%"
+          "name": "%view.timeline%",
+          "when": "config.agentTrail.views.showTimeline"
+        },
+        {
+          "id": "cursorForgery.codeBookmarks",
+          "name": "%view.codeBookmarks%",
+          "when": "workspaceFolderCount > 0 && config.agentTrail.views.showCodeBookmarks"
         }
       ]
     },
@@ -238,6 +330,16 @@
       {
         "view": "cursorForgery.timeline",
         "contents": "%welcome.codex.en%",
+        "when": "workspaceFolderCount > 0 && config.agentTrail.language == en"
+      },
+      {
+        "view": "cursorForgery.codeBookmarks",
+        "contents": "%welcome.codeBookmarks%",
+        "when": "workspaceFolderCount > 0 && config.agentTrail.language != en"
+      },
+      {
+        "view": "cursorForgery.codeBookmarks",
+        "contents": "%welcome.codeBookmarks.en%",
         "when": "workspaceFolderCount > 0 && config.agentTrail.language == en"
       }
     ],
@@ -414,6 +516,78 @@
         {
           "command": "cursorForgery.collapseChanges.en",
           "when": "false"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmarkToGroup",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmarkToGroup.en",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.addBookmarkGroup",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.addBookmarkGroup.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.renameBookmarkGroup",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.renameBookmarkGroup.en",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.deleteBookmarkGroup",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.deleteBookmarkGroup.en",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.moveCodeBookmark",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.moveCodeBookmark.en",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.removeCodeBookmark",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.removeCodeBookmark.en",
+          "when": "false"
+        },
+        {
+          "command": "cursorForgery.importCodeBookmarks",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.importCodeBookmarks.en",
+          "when": "config.agentTrail.language == en"
+        },
+        {
+          "command": "cursorForgery.exportCodeBookmarks",
+          "when": "config.agentTrail.language != en"
+        },
+        {
+          "command": "cursorForgery.exportCodeBookmarks.en",
+          "when": "config.agentTrail.language == en"
         }
       ],
       "explorer/context": [
@@ -426,6 +600,16 @@
           "command": "cursorForgery.addToCodexThread.en",
           "when": "resourceScheme == file && config.agentTrail.language == en",
           "group": "4_search@10"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark",
+          "when": "isFileSystemResource && !explorerResourceIsFolder && workspaceFolderCount > 0 && config.agentTrail.language != en",
+          "group": "4_search@11"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark.en",
+          "when": "isFileSystemResource && !explorerResourceIsFolder && workspaceFolderCount > 0 && config.agentTrail.language == en",
+          "group": "4_search@11"
         }
       ],
       "view/title": [
@@ -498,12 +682,116 @@
           "command": "cursorForgery.collapseChanges.en",
           "when": "view == cursorForgery.changes && cursorForgery.sessionState == ready && config.agentTrail.language == en",
           "group": "navigation@4"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language != en",
+          "group": "navigation@0"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark.en",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language == en",
+          "group": "navigation@0"
+        },
+        {
+          "command": "cursorForgery.addBookmarkGroup",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language != en",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cursorForgery.addBookmarkGroup.en",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language == en",
+          "group": "navigation@1"
+        },
+        {
+          "command": "cursorForgery.importCodeBookmarks",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language != en",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "cursorForgery.importCodeBookmarks.en",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language == en",
+          "group": "2_transfer@1"
+        },
+        {
+          "command": "cursorForgery.exportCodeBookmarks",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language != en",
+          "group": "2_transfer@2"
+        },
+        {
+          "command": "cursorForgery.exportCodeBookmarks.en",
+          "when": "view == cursorForgery.codeBookmarks && config.agentTrail.language == en",
+          "group": "2_transfer@2"
         }
       ],
       "cursorForgery.moreReviewActions.en": [
         {
           "command": "cursorForgery.requestHunkChange.en",
           "group": "1_review"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "command": "cursorForgery.addCodeBookmark",
+          "when": "isFileSystemResource && workspaceFolderCount > 0 && config.agentTrail.language != en",
+          "group": "1_open@10"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmark.en",
+          "when": "isFileSystemResource && workspaceFolderCount > 0 && config.agentTrail.language == en",
+          "group": "1_open@10"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "cursorForgery.addCodeBookmarkToGroup",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == bookmarkGroup && config.agentTrail.language != en",
+          "group": "1_add"
+        },
+        {
+          "command": "cursorForgery.addCodeBookmarkToGroup.en",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == bookmarkGroup && config.agentTrail.language == en",
+          "group": "1_add"
+        },
+        {
+          "command": "cursorForgery.renameBookmarkGroup",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == bookmarkGroup && config.agentTrail.language != en",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "cursorForgery.renameBookmarkGroup.en",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == bookmarkGroup && config.agentTrail.language == en",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "cursorForgery.deleteBookmarkGroup",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == bookmarkGroup && config.agentTrail.language != en",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "cursorForgery.deleteBookmarkGroup.en",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == bookmarkGroup && config.agentTrail.language == en",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "cursorForgery.moveCodeBookmark",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == codeBookmark && config.agentTrail.language != en",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "cursorForgery.moveCodeBookmark.en",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == codeBookmark && config.agentTrail.language == en",
+          "group": "2_manage@1"
+        },
+        {
+          "command": "cursorForgery.removeCodeBookmark",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == codeBookmark && config.agentTrail.language != en",
+          "group": "2_manage@2"
+        },
+        {
+          "command": "cursorForgery.removeCodeBookmark.en",
+          "when": "view == cursorForgery.codeBookmarks && viewItem == codeBookmark && config.agentTrail.language == en",
+          "group": "2_manage@2"
         }
       ]
     },
@@ -523,6 +811,24 @@
           "default": "zh-CN",
           "scope": "application",
           "description": "AgentTrail 界面语言 / AgentTrail display language"
+        },
+        "agentTrail.views.showChanges": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "在资源管理器中显示「Agent 变更」 / Show Agent Changes in the Explorer."
+        },
+        "agentTrail.views.showTimeline": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "在资源管理器中显示「会话时间线」 / Show Session Timeline in the Explorer."
+        },
+        "agentTrail.views.showCodeBookmarks": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "在资源管理器中显示「代码书签」 / Show Code Bookmarks in the Explorer."
         }
       }
     }

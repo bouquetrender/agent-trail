@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { exec } from "child_process";
+import { exec, execFileSync } from "child_process";
 import { promises as fs } from "fs";
 import { homedir, tmpdir } from "os";
 import * as path from "path";
@@ -95,7 +95,7 @@ suite("Codex hook attribution", () => {
   test("records only confirmed patch paths, excluding outside paths and ignored folders", () => {
     const patch = {
       tool_name: "apply_patch", tool_input: { command: "private patch content" },
-      tool_response: "Success. Updated the following files:\nA new.txt\nM src/a.ts\nD old.txt\nM ../outside.txt\nM .git/config\nM node_modules/a.js\n",
+      tool_response: "Success. Updated the following files:\nA new.txt\nM src/a.ts\nD old.txt\nM ../outside.txt\nM .git/config\nM node_modules/a.js\nM app/.next/server/pages/a.js\n",
     };
     const event = hook("PostToolUse", patch);
     assert.deepStrictEqual(event.files.map((file) => file.kind), ["A", "M", "D"]);
@@ -258,6 +258,40 @@ suite("Codex hook installation and local relay", () => {
   test("resolves hooks from the user home or a custom Codex home", () => {
     assert.strictEqual(codexHooksPath(""), path.join(homedir(), ".codex", "hooks.json"));
     assert.strictEqual(codexHooksPath(codexHome), path.join(codexHome, "hooks.json"));
+  });
+
+  test("filters earlier hook events per path while preserving tracked and untracked source", async () => {
+    execFileSync("git", ["init", "--quiet"], { cwd: workspace });
+    await fs.writeFile(path.join(workspace, ".gitignore"), "*.js\n!src.js\n");
+    await fs.writeFile(path.join(workspace, "tracked.js"), "tracked");
+    execFileSync("git", ["add", "-f", "tracked.js"], { cwd: workspace });
+    const paths = ["tracked.js", "src.js", "new.ts", ".next/build-manifest.json", "removed.js", "cache line\nbreak.js"];
+    const files = paths.map((name) => ({ path: path.join(workspace, name), kind: "M" as const }));
+    const event = {
+      ...hook("PostToolUse"), workspace, cwd: workspace, files, observed: files,
+      patches: files.map((file) => ({ ...file, before: "a", after: "b" })),
+      reviewNotes: files.map((file) => ({ path: file.path, reason: "crlf" })),
+    };
+    const received: CodexHookEvent[] = [];
+    const errors: unknown[] = [];
+    const reader = new CodexEventReader(storage, workspace, (item) => received.push(item), (err) => errors.push(err));
+    try {
+      await reader.start();
+      const directory = eventDirectory(storage, workspace);
+      const [inbox] = await fs.readdir(directory);
+      await fs.writeFile(path.join(directory, inbox, event.id + ".json"), JSON.stringify(event));
+      const deadline = Date.now() + 1500;
+      while (!received.length && !errors.length && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.deepStrictEqual(errors, []);
+      assert.strictEqual(received.length, 1);
+      for (const field of ["files", "observed", "patches", "reviewNotes"] as const) {
+        assert.deepStrictEqual(received[0][field]?.map((file) => path.basename(file.path)), ["tracked.js", "src.js", "new.ts"]);
+      }
+    } finally {
+      reader.dispose();
+    }
   });
 
   test("installs outside the project without changing legacy project hooks", async () => {
@@ -519,6 +553,7 @@ suite("Codex hook installation and local relay", () => {
       await reader.start();
       await fs.writeFile(path.join(workspace, "old name"), "old content");
       await fs.mkdir(path.join(workspace, "node_modules"));
+      await fs.mkdir(path.join(workspace, ".next", "cache"), { recursive: true });
       await fs.symlink(storage, path.join(workspace, "outside"));
       await emit("UserPromptSubmit");
       await emit("PreToolUse", "create");
@@ -526,6 +561,7 @@ suite("Codex hook installation and local relay", () => {
       await emit("PostToolUse", "create");
       await fs.unlink(path.join(workspace, "temporary"));
       await emit("PreToolUse");
+      await fs.writeFile(path.join(workspace, ".next", "cache", "index.pack.old"), "build cache");
       await new Promise<void>((resolve, reject) => {
         exec("mv 'old name' 'new name' && printf generated > .generated && printf excluded > node_modules/dep",
           { cwd: workspace }, (error) => error ? reject(error) : resolve());

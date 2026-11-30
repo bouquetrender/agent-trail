@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { reviewExcludedDirectories } from "../codex/hook";
 import { localize } from "../localize";
 import type {
   BaselineCaptureOptions,
@@ -15,7 +16,7 @@ export class MemoryBaselineStore implements BaselineStore {
     options?.report?.(localize("Discovering workspace files…", "正在查找工作区文件…"));
     const uris =
       options?.uris ??
-      (await vscode.workspace.findFiles("**/*", "**/{.git,node_modules}/**"));
+      (await vscode.workspace.findFiles("**/*", `**/{${reviewExcludedDirectories.join(",")}}/**`));
     options?.report?.(localize(`Capturing ${uris.length} files in memory…`, `正在捕获 ${uris.length} 个文件的内存基线…`));
     await Promise.all(
       uris.map(async (uri) => {

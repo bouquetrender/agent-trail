@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { reviewExcludedDirectories } from "../codex/hook";
 
 export class FileChangeCollector implements vscode.Disposable {
   private watcher: vscode.FileSystemWatcher | undefined;
@@ -36,5 +37,5 @@ function isReviewableWorkspaceUri(uri: vscode.Uri): boolean {
   const relativePath = uri.path.slice(folder.uri.path.length + 1);
   return !relativePath
     .split("/")
-    .some((segment) => segment === ".git" || segment === "node_modules");
+    .some((segment) => reviewExcludedDirectories.includes(segment));
 }

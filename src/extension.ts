@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import { promises as fs } from "fs";
 import { localize } from "./localize";
+import { CodeBookmarkStore } from "./bookmarks/CodeBookmarkStore";
+import { registerCodeBookmarkCommands } from "./commands/CodeBookmarkCommands";
 import { HunkCommands } from "./commands/HunkCommands";
 import { TurnReview } from "./commands/TurnReview";
 import { ObservedFileCommands } from "./commands/ObservedFileCommands";
@@ -20,6 +22,7 @@ import { SelectionHoverProvider } from "./ui/SelectionHoverProvider";
 import { ChangeTreeProvider, ObservedFileItem } from "./ui/ChangeTreeProvider";
 import { ChangeStatusBar } from "./ui/ChangeStatusBar";
 import { SessionTimelineProvider } from "./ui/SessionTimelineProvider";
+import { CodeBookmarksProvider } from "./ui/CodeBookmarksProvider";
 
 export function activate(context: vscode.ExtensionContext): void {
   const baselineStore = new WorkspaceBaselineStore();
@@ -43,6 +46,9 @@ export function activate(context: vscode.ExtensionContext): void {
     treeDataProvider: timelineProvider,
     showCollapseAll: true,
   });
+  const bookmarkStore = new CodeBookmarkStore(context.workspaceState);
+  const bookmarkProvider = new CodeBookmarksProvider(bookmarkStore);
+  const bookmarkView = vscode.window.createTreeView("cursorForgery.codeBookmarks", { treeDataProvider: bookmarkProvider });
   let codexConnectionError = false;
   const readerErrors = new Set<string>();
   const reportCodexError = (error: unknown, root?: string): void => {
@@ -211,6 +217,8 @@ export function activate(context: vscode.ExtensionContext): void {
   const refreshLanguage = (): void => {
     reviewView.refresh();
     timelineView.title = localize("Session Timeline", "会话时间线");
+    bookmarkView.title = localize("Code Bookmarks", "代码书签");
+    bookmarkProvider.refresh();
     treeProvider.refresh();
     timelineProvider.refresh();
     codeLensProvider.refresh();
@@ -272,6 +280,7 @@ export function activate(context: vscode.ExtensionContext): void {
     { dispose: () => { disposed = true; readers.forEach((reader) => reader.dispose()); readers.clear(); } },
     vscode.workspace.onDidGrantWorkspaceTrust(() => { void startCodexReaders().catch(reportCodexError); }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      bookmarkProvider.refresh();
       updateTimelineUi();
       void startCodexReaders().then(async () => {
         if (!disposed && vscode.workspace.workspaceFolders?.length) { await startSession(false, true); }
@@ -307,6 +316,9 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBar,
     timelineProvider,
     timelineView,
+    bookmarkProvider,
+    bookmarkView,
+    registerCodeBookmarkCommands(bookmarkStore, () => bookmarkProvider.refresh()),
     agentSessionSubscription,
     baselineChangeSubscription,
     stateSubscription,

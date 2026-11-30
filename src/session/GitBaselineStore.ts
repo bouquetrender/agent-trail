@@ -12,6 +12,7 @@ import { tmpdir } from "os";
 import * as path from "path";
 import { TextDecoder } from "util";
 import * as vscode from "vscode";
+import { reviewExcludedDirectories } from "../codex/hook";
 import { localize } from "../localize";
 import type {
   BaselineCaptureOptions,
@@ -234,7 +235,7 @@ export class GitBaselineStore implements BaselineStore {
         workspacePath === "" ||
         workspacePath === ".." ||
         workspacePath.startsWith("../") ||
-        workspacePath.split("/").includes("node_modules")
+        workspacePath.split("/").some((part) => reviewExcludedDirectories.includes(part))
       ) {
         return [];
       }

@@ -96,6 +96,8 @@ suite("Codex Timeline", () => {
     const root = await fs.realpath(vscode.workspace.workspaceFolders![0].uri.fsPath);
     const folder = await fs.mkdtemp(path.join(root, "codex-writes-"));
     const existing = path.join(folder, "before.ts");
+    await fs.writeFile(path.join(folder, ".gitignore"), "*.log\n!important.log\n");
+    await fs.mkdir(path.join(folder, ".next", "server", "pages"), { recursive: true });
     await fs.writeFile(existing, "// header\r\nbefore\r\n");
     await fs.writeFile(path.join(folder, "deleted.txt"), "old");
     await fs.writeFile(path.join(folder, "unrelated.txt"), "already dirty");
@@ -124,6 +126,7 @@ suite("Codex Timeline", () => {
       await emit("PreToolUse");
       const python = spawnSync("python3", ["-c", [
         "from pathlib import Path", "p = Path('before.ts')", "p.write_bytes(p.read_bytes().replace(b'before', b'after'))",
+        "Path('.next/server/pages/before.js').write_text('compiled')", "Path('build.log').write_text('rebuilt')",
         "Path('image.bin').write_bytes(bytes([0, 255]))", "Path('deleted.txt').unlink()", "raise SystemExit(1)",
       ].join("\n")], { cwd: folder });
       assert.strictEqual(python.status, 1);
@@ -131,14 +134,16 @@ suite("Codex Timeline", () => {
       await emit("PreToolUse", "mcp__format__run", "format");
       await fs.writeFile(path.join(folder, "formatted.txt"), "normalized");
       await emit("PostToolUse", "mcp__format__run", "format");
-      await fs.writeFile(path.join(folder, "late.txt"), "after tool return");
+      await fs.writeFile(path.join(folder, "important.log"), "after tool return");
+      await fs.writeFile(path.join(folder, ".next", "build-manifest.json"), "{}");
+      await fs.writeFile(path.join(folder, "dev.log"), "background build");
       await emit("Stop");
       const deadline = Date.now() + 5000;
       while (active.diffs.getObservationCount() < 5 && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       const items = tree.getChildren(tree.getChildren()[0]).filter((item) => item instanceof ObservedFileItem) as ObservedFileItem[];
-      assert.deepStrictEqual(items.map((item) => item.label).sort(), ["before.ts", "deleted.txt", "formatted.txt", "image.bin", "late.txt"]);
+      assert.deepStrictEqual(items.map((item) => item.label).sort(), ["before.ts", "deleted.txt", "formatted.txt", "image.bin", "important.log"]);
       assert.ok(items.every((item) => item.event.confidence === "inferred" && item.event.externalTurnId === "round"));
       assert.strictEqual(active.diffs.getFileCount(), 0);
       const events = active.agentSessions.getCurrentSession()!.events.filter((event) => "uri" in event.payload);

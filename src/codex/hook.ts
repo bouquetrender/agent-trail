@@ -52,9 +52,18 @@ export function isWithin(root: string, target: string): boolean {
   return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function allowedFile(root: string, target: string): boolean {
+const excludedHookPaths = [".git", "node_modules"];
+export const reviewExcludedDirectories = [...excludedHookPaths, ".next"];
+
+function allowedFile(root: string, target: string, excluded = reviewExcludedDirectories): boolean {
   return isWithin(root, target) && target !== root &&
-    !path.relative(root, target).split(path.sep).some((part) => part === ".git" || part === "node_modules");
+    !path.relative(root, target).split(path.sep).some((part) => excluded.includes(part));
+}
+
+// Earlier installed hooks can send build output alongside valid source changes.
+function validEventPath(root: unknown, filename: unknown): boolean {
+  return typeof root === "string" && typeof filename === "string" && path.isAbsolute(filename) &&
+    allowedFile(root, filename, excludedHookPaths);
 }
 
 export function normalizeHook(input: unknown, workspace: string, timestamp = Date.now()): CodexHookEvent | undefined {
@@ -171,20 +180,18 @@ export function isHookEvent(value: unknown): value is CodexHookEvent {
     (value.exitCode === undefined || (typeof value.exitCode === "number" && Number.isInteger(value.exitCode))) &&
     (value.durationMs === undefined || (typeof value.durationMs === "number" && Number.isFinite(value.durationMs) && value.durationMs >= 0)) &&
     Array.isArray(value.files) && value.files.every((file: unknown) => isObject(file) &&
-      typeof file.path === "string" && path.isAbsolute(file.path) && typeof value.workspace === "string" && allowedFile(value.workspace, file.path) &&
+      validEventPath(value.workspace, file.path) &&
       (file.kind === "A" || file.kind === "M" || file.kind === "D") &&
       (file.content === undefined || file.content === null || typeof file.content === "string")) &&
     (value.observedSince === undefined || (typeof value.observedSince === "number" && Number.isFinite(value.observedSince))) &&
     (value.observed === undefined || (Array.isArray(value.observed) && value.observed.every((file: unknown) =>
-      isObject(file) && typeof file.path === "string" && path.isAbsolute(file.path) &&
-      typeof value.workspace === "string" && allowedFile(value.workspace, file.path) &&
+      isObject(file) && validEventPath(value.workspace, file.path) &&
       (file.kind === "A" || file.kind === "M" || file.kind === "D")))) &&
     (value.reviewNotes === undefined || (Array.isArray(value.reviewNotes) && value.reviewNotes.every((note: unknown) =>
-      isObject(note) && typeof note.path === "string" && path.isAbsolute(note.path) &&
-      typeof value.workspace === "string" && allowedFile(value.workspace, note.path) &&
+      isObject(note) && validEventPath(value.workspace, note.path) &&
       (note.reason === "crlf" || note.reason === "rename" || note.reason === "missing-before")))) &&
     Array.isArray(value.patches) && value.patches.every((patch: unknown) => isObject(patch) &&
-      typeof patch.path === "string" && path.isAbsolute(patch.path) && typeof value.workspace === "string" && allowedFile(value.workspace, patch.path) &&
+      validEventPath(value.workspace, patch.path) &&
       (patch.kind === "A" || patch.kind === "M" || patch.kind === "D") &&
       (patch.before === null || typeof patch.before === "string") &&
       (patch.after === null || typeof patch.after === "string"));
@@ -339,7 +346,7 @@ function scanWorkspace(workspace: string, storage: string): WorkspaceSnapshot {
     try { entries = readdirSync(absolute, { withFileTypes: true }); }
     catch { snapshot.unreadable.push(directory); return; }
     for (const entry of entries) {
-      if (entry.name === ".git" || entry.name === "node_modules") { continue; }
+      if (reviewExcludedDirectories.includes(entry.name)) { continue; }
       const relative = path.join(directory, entry.name);
       const filename = path.join(absolute, entry.name);
       if (filename === storage) { continue; }

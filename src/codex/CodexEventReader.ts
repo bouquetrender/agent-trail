@@ -1,9 +1,42 @@
+import { execFile } from "child_process";
 import { randomUUID } from "crypto";
 import { promises as fs } from "fs";
 import * as path from "path";
 import { eventDirectory } from "./CodexHookSetup";
-import { isHookEvent, isMissing, isWithin } from "./hook";
+import { isHookEvent, isMissing, isWithin, reviewExcludedDirectories } from "./hook";
 import type { CodexHookEvent } from "./hook";
+
+async function ignoredReviewPaths(workspace: string, events: readonly CodexHookEvent[]): Promise<Set<string>> {
+  const ignored = new Set<string>();
+  const candidates = new Set<string>();
+  for (const event of events) {
+    const paths = [...event.files, ...(event.observed ?? []), ...event.patches, ...(event.reviewNotes ?? [])];
+    for (const file of paths) {
+      const relative = path.relative(workspace, file.path);
+      if (relative.split(path.sep).some((part) => reviewExcludedDirectories.includes(part))) {
+        ignored.add(file.path);
+      } else {
+        candidates.add(file.path);
+      }
+    }
+  }
+  if (!candidates.size) { return ignored; }
+
+  // Check the whole inbox batch once. Git handles tracked files, nested rules and negations.
+  const input = [...candidates].join("\0") + "\0";
+  const output = await new Promise<string>((resolve) => {
+    const git = execFile("git", ["check-ignore", "-z", "--stdin"], {
+      cwd: workspace, maxBuffer: Buffer.byteLength(input),
+    }, (error, stdout) => resolve(error ? "" : stdout));
+    // Git can exit before consuming stdin, e.g. outside a repository.
+    git.stdin?.on("error", () => {});
+    git.stdin?.end(input);
+  });
+  for (const filename of output.split("\0")) {
+    if (filename) { ignored.add(path.normalize(filename)); }
+  }
+  return ignored;
+}
 
 export class CodexEventReader {
   private readonly inbox: string;
@@ -59,9 +92,19 @@ export class CodexEventReader {
     }
     const order = { "turn-start": -1, requested: 0, completed: 1, "turn-end": 2, "session-end": 3 };
     entries.sort((a, b) => a.event.timestamp - b.event.timestamp || order[a.event.phase] - order[b.event.phase]);
-    for (const entry of entries) {
-      if (!this.disposed) { this.receive(entry.event); }
-      await fs.unlink(entry.filename);
+    const ignored = await ignoredReviewPaths(this.workspace, entries.map((entry) => entry.event));
+    const included = (file: { path: string }) => !ignored.has(file.path);
+    for (const { filename, event } of entries) {
+      if (!this.disposed) {
+        this.receive({
+          ...event,
+          files: event.files.filter(included),
+          patches: event.patches.filter(included),
+          observed: event.observed?.filter(included),
+          reviewNotes: event.reviewNotes?.filter(included),
+        });
+      }
+      await fs.unlink(filename);
     }
     this.failed = false;
   }

@@ -97,7 +97,6 @@ export class ChangeReviewView implements vscode.WebviewViewProvider, vscode.Disp
         return this.command("start", t("Start Session", "开始会话"), "cursorForgery.startSession", []);
       }
       return `<div class="empty">${t("No pending changes.", "暂无待审查变更。")}</div>` +
-        this.command("timeline", t("Session Timeline", "会话时间线"), "cursorForgery.timeline.focus", []) + " " +
         this.command("connect", t("Connect Codex", "接入 Codex"), "cursorForgery.connectCodex", []);
     }
     let html = "";
